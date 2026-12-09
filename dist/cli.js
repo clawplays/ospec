@@ -59,15 +59,15 @@ const SessionCommand_1 = require("./commands/SessionCommand");
 const VerifyCommand_1 = require("./commands/VerifyCommand");
 const WorkflowCommand_1 = require("./commands/WorkflowCommand");
 const LayoutCommand_1 = require("./commands/LayoutCommand");
-const WorkbenchCommand_1 = require("./commands/WorkbenchCommand");
-const ServerCommand_1 = require("./commands/ServerCommand");
-const KbCommand_1 = require("./commands/KbCommand");
-const McpCommand_1 = require("./commands/McpCommand");
-const BridgeCommand_1 = require("./commands/BridgeCommand");
 const subcommandHelp_1 = require("./utils/subcommandHelp");
 const services_1 = require("./services");
 const BaseCommand_1 = require("./commands/BaseCommand");
 const outputBudget_1 = require("./utils/outputBudget");
+const { WorkbenchCommand } = require('./commands/WorkbenchCommand');
+const { ServerCommand } = require('./commands/ServerCommand');
+const { KbCommand } = require('./commands/KbCommand');
+const { McpCommand } = require('./commands/McpCommand');
+const { BridgeCommand, autoWakePersonalBridgeIfConfigured } = require('./commands/BridgeCommand');
 const CLI_VERSION = '3.0.0';
 function showInitUsage() {
     console.log((0, subcommandHelp_1.getInitUsageText)());
@@ -510,6 +510,13 @@ async function dispatch(args) {
         console.log(commandHelp);
         return;
     }
+    if (command !== 'version' &&
+        command !== '-v' &&
+        command !== '--version' &&
+        command !== 'bridge' &&
+        command !== 'connect') {
+        autoWakePersonalBridgeIfConfigured(globalThis.process.cwd());
+    }
     switch (command) {
         case 'init': {
             const initCmd = new InitCommand_1.InitCommand();
@@ -564,27 +571,27 @@ async function dispatch(args) {
                 break;
             }
             if (sub === 'stage') {
-                const wbCmd = new WorkbenchCommand_1.WorkbenchCommand();
+                const wbCmd = new WorkbenchCommand();
                 await wbCmd.execute('stage', 'create', ...commandArgs.slice(1));
                 break;
             }
             if (sub === 'task') {
-                const wbCmd = new WorkbenchCommand_1.WorkbenchCommand();
+                const wbCmd = new WorkbenchCommand();
                 await wbCmd.execute('task', 'plan', ...commandArgs.slice(1));
                 break;
             }
             if (sub === 'artifacts') {
-                const wbCmd = new WorkbenchCommand_1.WorkbenchCommand();
+                const wbCmd = new WorkbenchCommand();
                 await wbCmd.execute('task', 'artifacts', ...commandArgs.slice(1));
                 break;
             }
             if (sub === 'spec') {
-                const wbCmd = new WorkbenchCommand_1.WorkbenchCommand();
+                const wbCmd = new WorkbenchCommand();
                 await wbCmd.execute('spec', ...commandArgs.slice(1));
                 break;
             }
             if (sub === 'waves') {
-                const wbCmd = new WorkbenchCommand_1.WorkbenchCommand();
+                const wbCmd = new WorkbenchCommand();
                 await wbCmd.execute('waves', ...commandArgs.slice(1));
                 break;
             }
@@ -717,27 +724,27 @@ async function dispatch(args) {
             break;
         }
         case 'connect': {
-            const wbCmd = new WorkbenchCommand_1.WorkbenchCommand();
+            const wbCmd = new WorkbenchCommand();
             await wbCmd.connect(commandArgs);
             break;
         }
         case 'server': {
-            const serverCmd = new ServerCommand_1.ServerCommand();
+            const serverCmd = new ServerCommand();
             await serverCmd.execute(commandArgs[0] || 'status', ...commandArgs.slice(1));
             break;
         }
         case 'mcp': {
-            const mcpCmd = new McpCommand_1.McpCommand();
+            const mcpCmd = new McpCommand();
             await mcpCmd.execute(commandArgs);
             break;
         }
         case 'bridge': {
-            const bridgeCmd = new BridgeCommand_1.BridgeCommand();
+            const bridgeCmd = new BridgeCommand();
             await bridgeCmd.execute(commandArgs);
             break;
         }
         case 'kb': {
-            const kbCmd = new KbCommand_1.KbCommand();
+            const kbCmd = new KbCommand();
             await kbCmd.execute(commandArgs[0] || 'list', ...commandArgs.slice(1));
             break;
         }
@@ -748,12 +755,12 @@ async function dispatch(args) {
                 break;
             }
             const mappedSub = sub === 'block' ? 'blocker' : sub;
-            const wbCmd = new WorkbenchCommand_1.WorkbenchCommand();
+            const wbCmd = new WorkbenchCommand();
             await wbCmd.execute('task', mappedSub, ...commandArgs.slice(1));
             break;
         }
         case 'workbench': {
-            const wbCmd = new WorkbenchCommand_1.WorkbenchCommand();
+            const wbCmd = new WorkbenchCommand();
             await wbCmd.execute(commandArgs[0] || 'status', ...commandArgs.slice(1));
             break;
         }

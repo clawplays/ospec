@@ -16,7 +16,7 @@ description: "Ospec 通用研发协同与任务拆单技能（适配 Antigravity
    ospec workbench status --json
    ```
 2. **单机本地开发**：若本机 Ospec 未启动，执行 `ospec server start`（默认 `http://localhost:3456` 常驻守护，自动为本机签发免密钥直连凭据）。
-3. **多人跨电脑 / 云服务器协同开发（「谁登录网页，就调用谁的电脑」）**：连接团队服务器（公网 HTTPS 域名 / 局域网 IP / Tailscale），自动绑定成员身份、写入 `~/.ospec/credentials.json`，并**自动在当前成员电脑后台拉起个人开发机常驻桥接守护进程**（`ospec bridge status|start|stop` 可随时查看管理，无需填写 API Key 或保持前台终端开启）：
+3. **多人跨电脑 / 云服务器协同开发（「谁登录网页，就调用谁的电脑」· 用到 Ospec 即自动唤醒重连）**：连接团队服务器（公网 HTTPS 域名 / 局域网 IP / Tailscale），自动绑定成员身份、持久化写入 `~/.ospec/credentials.json`，并自动在当前成员电脑后台拉起个人开发机常驻桥接守护进程；**即使电脑关机重启，下次在 T3 Code / Claude Code / Codex / Gemini / Cursor 中继续对话并运行任意 `ospec` 命令（如第一步 `ospec workbench status` 或 `ospec status`）时，CLI 也会在后台静默自动唤醒桥接重连，无需重新配对**（`ospec bridge status|start|stop` 可随时查看管理）：
    ```bash
    # 仅将当前个人电脑绑定到你的云端账号（无需先进具体项目目录）：
    ospec connect https://<团队域名或IP> --member "<你的姓名或登录账号>" --password "<个人密码或团队口令>" --host-only

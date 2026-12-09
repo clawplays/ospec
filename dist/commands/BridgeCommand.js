@@ -5,6 +5,7 @@ exports.BridgeCommand = void 0;
 exports.createLocalFileHandlers = createLocalFileHandlers;
 exports.startBackgroundBridgeLoop = startBackgroundBridgeLoop;
 exports.ensurePersonalBridgeDaemon = ensurePersonalBridgeDaemon;
+exports.autoWakePersonalBridgeIfConfigured = autoWakePersonalBridgeIfConfigured;
 exports.getPersonalBridgeStatus = getPersonalBridgeStatus;
 exports.stopPersonalBridgeDaemon = stopPersonalBridgeDaemon;
 const fs = require("fs");
@@ -1218,6 +1219,39 @@ function ensurePersonalBridgeDaemon({ workbenchUrl, allowRunner = true }) {
     };
     writeBridgeState(nextState);
     return { ...nextState, reused: false };
+}
+function autoWakePersonalBridgeIfConfigured(projectDir) {
+    if (process.env.VITEST || process.env.NODE_TEST_CONTEXT) {
+        return null;
+    }
+    if (String(process.env.CODEX_HOME || "").includes("ospec-release-smoke")) {
+        return null;
+    }
+    try {
+        const auth = resolveWorkbenchAuth(projectDir || process.cwd());
+        if (!auth || !auth.workbenchUrl || !auth.token) {
+            return null;
+        }
+        const isLocalTarget = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(auth.workbenchUrl);
+        if (isLocalTarget) {
+            return null;
+        }
+        const current = readBridgeState();
+        // Respect explicit manual stop (`ospec bridge stop` sets running: false)
+        if (current && current.running === false) {
+            return null;
+        }
+        if (current && current.pid && isPidAlive(current.pid) && current.workbenchUrl === auth.workbenchUrl) {
+            return { running: true, reused: true, pid: current.pid };
+        }
+        return ensurePersonalBridgeDaemon({
+            workbenchUrl: auth.workbenchUrl,
+            allowRunner: current && typeof current.allowRunner === "boolean" ? current.allowRunner : true,
+        });
+    }
+    catch {
+        return null;
+    }
 }
 class BridgeCommand extends BaseCommand {
     async execute(args = []) {
