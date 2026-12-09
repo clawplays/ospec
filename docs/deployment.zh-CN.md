@@ -248,3 +248,5 @@ ospec bridge status
    ```
 4. **行级 Diff 规则自进化、门禁审批与备份容灾**：
    - 维护者在网页端查看彩色 Git Diff，行级打回批注可一键升格为 `.ospec/rules.md` 永久防呆规则；通过后一键合入主分支并解锁手动门禁；支持飞书 / 钉钉 / 企业微信 / Slack Webhook 推送及工作区全量 JSON 快照导出。
+5. **跨操作系统（Windows + macOS + Linux / WSL2）混合团队无冲突协同**：
+   - 同一云端项目下，Windows 成员（如 `E:\Project\core-trade`）、macOS 成员（如 `~/code/core-trade` 或 `/Users/suwan/code/core-trade`）与 Linux 成员（如 `/home/zhouye/core-trade`）各自绑定本机路径后，服务端通过 `project_member_paths` 按登录账号独立映射并在客户端维护 `~/.ospec/project-paths.json`，网页文件预览、知识库读写、Git 克隆/拉取（自动适配 Windows 注册表、macOS `scutil --proxy` 与 Linux `http_proxy`/`gsettings` 代理）及 AI 波次派发始终精准命中当前登录成员自己的操作系统目录。

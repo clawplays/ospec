@@ -1,4 +1,3 @@
-"use strict";
 const __ospecModuleTag = {};
 void __ospecModuleTag;
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -15,7 +14,7 @@ const os = require("os");
 const path = require("path");
 const { execFileSync, spawn } = require("child_process");
 const { BaseCommand } = require("./BaseCommand");
-const { getCredentialsPath, resolveWorkbenchAuth } = require("../workbench/config");
+const { expandTildePath, getCredentialsPath, lookupLocalProjectPath, registerLocalProjectPath, resolveWorkbenchAuth, } = require("../workbench/config");
 const { auditLocalKbCoverage, bootstrapLocalKb, locateLocalKbSlices, migrateExternalWorkflowKb, rebuildLocalLivingIndex, scanLocalFourLayerKb, } = require("../workbench/kb-engine");
 const IGNORED_DIRS = new Set([
     ".git",
@@ -55,41 +54,150 @@ const IMAGE_MIMES = {
     ".svg": "image/svg+xml",
 };
 function getPlatformDisplayName() {
+    const arch = os.arch();
     if (process.platform === "win32")
-        return "Windows";
-    if (process.platform === "darwin")
-        return "macOS";
-    return "Linux";
-}
-function detectGitProxyArgs(repoUrl) {
-    if (!repoUrl || !/github\.com/i.test(repoUrl))
-        return [];
-    if (process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY)
-        return [];
-    if (process.platform !== "win32")
-        return [];
-    try {
-        const regOut = execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"], { encoding: "utf8", timeout: 3000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
-        const enabled = /ProxyEnable\s+REG_DWORD\s+0x1\b/i.test(regOut);
-        if (!enabled)
-            return [];
-        const srvMatch = /ProxyServer\s+REG_SZ\s+([^\r\n]+)/i.exec(regOut);
-        if (!srvMatch)
-            return [];
-        let proxyVal = srvMatch[1].trim();
-        if (proxyVal.includes("=")) {
-            const httpsPart = proxyVal.split(";").find((s) => s.startsWith("https=") || s.startsWith("http="));
-            if (httpsPart)
-                proxyVal = httpsPart.split("=")[1].trim();
+        return `Windows (${arch})`;
+    if (process.platform === "darwin") {
+        return `macOS (${arch === "arm64" ? "Apple Silicon" : arch === "x64" ? "Intel" : arch})`;
+    }
+    if (process.platform === "freebsd")
+        return `FreeBSD (${arch})`;
+    if (process.platform === "linux") {
+        let isWsl = Boolean(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP);
+        if (!isWsl) {
+            try {
+                isWsl = /microsoft|wsl/i.test(fs.readFileSync("/proc/version", "utf8"));
+            }
+            catch {
+                isWsl = false;
+            }
         }
-        if (!proxyVal)
+        return isWsl ? `Linux (WSL2 · ${arch})` : `Linux (${arch})`;
+    }
+    return `${process.platform} (${arch})`;
+}
+function isForeignOsPath(rawPath) {
+    const trimmed = String(rawPath || "").trim();
+    if (!trimmed)
+        return false;
+    const looksWin = /^[A-Za-z]:[\\/]/.test(trimmed) || /^\\\\[^\\]+\\/.test(trimmed);
+    if (process.platform === "win32") {
+        // Pure POSIX root paths like /Users/alice/... or /home/bob/... are foreign on Windows
+        return trimmed.startsWith("/") && !trimmed.startsWith("//");
+    }
+    return looksWin;
+}
+function detectGitProxyArgs(repoUrl, cwd) {
+    if (!repoUrl || !/github\.com|gitlab\.com|bitbucket\.org/i.test(repoUrl))
+        return [];
+    if (process.env.HTTPS_PROXY ||
+        process.env.https_proxy ||
+        process.env.HTTP_PROXY ||
+        process.env.http_proxy ||
+        process.env.ALL_PROXY ||
+        process.env.all_proxy) {
+        return [];
+    }
+    try {
+        const configured = execFileSync("git", ["config", "--get", "http.proxy"], {
+            cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(),
+            encoding: "utf8",
+            timeout: 2000,
+            windowsHide: true,
+            stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+        if (configured)
             return [];
-        const proxyUrl = /^https?:\/\//i.test(proxyVal) ? proxyVal : `http://${proxyVal}`;
-        return ["-c", `http.proxy=${proxyUrl}`, "-c", `https.proxy=${proxyUrl}`];
     }
     catch {
+        // no explicit git http.proxy configured
+    }
+    if (process.platform === "win32") {
+        try {
+            const regOut = execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"], { encoding: "utf8", timeout: 3000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+            const enabled = /ProxyEnable\s+REG_DWORD\s+0x1\b/i.test(regOut);
+            if (!enabled)
+                return [];
+            const srvMatch = /ProxyServer\s+REG_SZ\s+([^\r\n]+)/i.exec(regOut);
+            if (!srvMatch)
+                return [];
+            let proxyVal = srvMatch[1].trim();
+            if (proxyVal.includes("=")) {
+                const httpsPart = proxyVal.split(";").find((s) => s.startsWith("https=") || s.startsWith("http="));
+                if (httpsPart)
+                    proxyVal = httpsPart.split("=")[1].trim();
+            }
+            if (!proxyVal)
+                return [];
+            const proxyUrl = /^[a-zA-Z0-9+.-]+:\/\//.test(proxyVal) ? proxyVal : `http://${proxyVal}`;
+            return ["-c", `http.proxy=${proxyUrl}`, "-c", `https.proxy=${proxyUrl}`];
+        }
+        catch {
+            return [];
+        }
+    }
+    if (process.platform === "darwin") {
+        try {
+            const scOut = execFileSync("scutil", ["--proxy"], {
+                encoding: "utf8",
+                timeout: 2500,
+                stdio: ["ignore", "pipe", "ignore"],
+            });
+            const readField = (key) => {
+                const m = new RegExp(`^\\s*${key}\\s*:\\s*([^\\r\\n]+)`, "m").exec(scOut);
+                return m ? m[1].trim() : "";
+            };
+            if (readField("HTTPSEnable") === "1" && readField("HTTPSProxy") && readField("HTTPSPort")) {
+                const p = `http://${readField("HTTPSProxy")}:${readField("HTTPSPort")}`;
+                return ["-c", `http.proxy=${p}`, "-c", `https.proxy=${p}`];
+            }
+            if (readField("HTTPEnable") === "1" && readField("HTTPProxy") && readField("HTTPPort")) {
+                const p = `http://${readField("HTTPProxy")}:${readField("HTTPPort")}`;
+                return ["-c", `http.proxy=${p}`, "-c", `https.proxy=${p}`];
+            }
+            if (readField("SOCKSEnable") === "1" && readField("SOCKSProxy") && readField("SOCKSPort")) {
+                const p = `socks5h://${readField("SOCKSProxy")}:${readField("SOCKSPort")}`;
+                return ["-c", `http.proxy=${p}`, "-c", `https.proxy=${p}`];
+            }
+        }
+        catch {
+            return [];
+        }
         return [];
     }
+    if (process.platform === "linux") {
+        try {
+            const mode = execFileSync("gsettings", ["get", "org.gnome.system.proxy", "mode"], {
+                encoding: "utf8",
+                timeout: 2000,
+                stdio: ["ignore", "pipe", "ignore"],
+            })
+                .trim()
+                .replace(/^'|'$/g, "");
+            if (mode === "manual") {
+                const host = execFileSync("gsettings", ["get", "org.gnome.system.proxy.http", "host"], {
+                    encoding: "utf8",
+                    timeout: 2000,
+                    stdio: ["ignore", "pipe", "ignore"],
+                })
+                    .trim()
+                    .replace(/^'|'$/g, "");
+                const port = execFileSync("gsettings", ["get", "org.gnome.system.proxy.http", "port"], {
+                    encoding: "utf8",
+                    timeout: 2000,
+                    stdio: ["ignore", "pipe", "ignore"],
+                }).trim();
+                if (host && Number(port) > 0) {
+                    const p = `http://${host}:${port}`;
+                    return ["-c", `http.proxy=${p}`, "-c", `https.proxy=${p}`];
+                }
+            }
+        }
+        catch {
+            return [];
+        }
+    }
+    return [];
 }
 function getBridgeStatePath() {
     return path.join(path.dirname(getCredentialsPath()), "bridge-daemon.json");
@@ -124,26 +232,84 @@ function isPidAlive(pid) {
         return false;
     }
 }
+function findLatestNvmBinDir(home) {
+    const nvmDir = (process.env.NVM_DIR && process.env.NVM_DIR.trim()) || path.join(home, ".nvm");
+    const versionsDir = path.join(nvmDir, "versions", "node");
+    try {
+        if (!fs.existsSync(versionsDir))
+            return "";
+        const entries = fs
+            .readdirSync(versionsDir)
+            .filter((n) => /^v?\d+\./.test(n))
+            .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+        for (const ver of entries) {
+            const binDir = path.join(versionsDir, ver, "bin");
+            if (fs.existsSync(binDir))
+                return binDir;
+        }
+    }
+    catch {
+        // ignore unreadable nvm directory
+    }
+    return "";
+}
 function getEnrichedPath() {
     const home = os.homedir();
     const currentPath = process.env.PATH || "";
     const nodeDir = path.dirname(process.execPath);
+    const extraDirs = [nodeDir];
     if (process.platform === "win32") {
-        const appDataNpm = process.env.APPDATA ? path.join(process.env.APPDATA, "npm") : "";
-        return [nodeDir, appDataNpm, currentPath].filter(Boolean).join(path.delimiter);
+        if (process.env.APPDATA)
+            extraDirs.push(path.join(process.env.APPDATA, "npm"));
+        if (process.env.PNPM_HOME)
+            extraDirs.push(process.env.PNPM_HOME);
+        if (process.env.LOCALAPPDATA) {
+            extraDirs.push(path.join(process.env.LOCALAPPDATA, "pnpm"));
+            extraDirs.push(path.join(process.env.LOCALAPPDATA, "Microsoft", "WinGet", "Links"));
+        }
+        if (process.env.FNM_MULTISHELL_PATH)
+            extraDirs.push(process.env.FNM_MULTISHELL_PATH);
+        if (process.env.NVM_SYMLINK)
+            extraDirs.push(process.env.NVM_SYMLINK);
+        extraDirs.push(path.join(home, ".volta", "bin"), path.join(home, "scoop", "shims"), path.join(home, ".bun", "bin"), path.join(home, ".cargo", "bin"));
+        if (process.env.ProgramFiles) {
+            extraDirs.push(path.join(process.env.ProgramFiles, "nodejs"), path.join(process.env.ProgramFiles, "Git", "cmd"));
+        }
     }
-    return [
-        nodeDir,
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        path.join(home, ".local", "bin"),
-        path.join(home, "Library", "pnpm"),
-        path.join(home, ".npm-global", "bin"),
-        path.join(home, ".bun", "bin"),
-        currentPath,
-    ]
+    else {
+        if (process.env.PNPM_HOME)
+            extraDirs.push(process.env.PNPM_HOME);
+        if (process.env.FNM_MULTISHELL_PATH)
+            extraDirs.push(process.env.FNM_MULTISHELL_PATH);
+        const nvmBin = findLatestNvmBinDir(home);
+        if (nvmBin)
+            extraDirs.push(nvmBin);
+        extraDirs.push("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin", "/opt/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin", path.join(home, ".local", "bin"), path.join(home, "Library", "pnpm"), path.join(home, ".local", "share", "pnpm"), path.join(home, ".volta", "bin"), path.join(home, ".asdf", "shims"), path.join(home, ".local", "share", "mise", "shims"), path.join(home, ".yarn", "bin"), path.join(home, ".config", "yarn", "global", "node_modules", ".bin"), path.join(home, ".npm-global", "bin"), path.join(home, ".bun", "bin"), path.join(home, ".cargo", "bin"));
+    }
+    const normKey = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
+    const existing = new Set(currentPath
+        .split(path.delimiter)
+        .map((s) => s.trim())
         .filter(Boolean)
-        .join(path.delimiter);
+        .map(normKey));
+    const prepended = [];
+    for (const d of extraDirs) {
+        if (!d)
+            continue;
+        const k = normKey(d);
+        if (existing.has(k))
+            continue;
+        try {
+            if (fs.existsSync(d)) {
+                existing.add(k);
+                prepended.push(d);
+            }
+        }
+        catch {
+            // ignore unreadable entries
+        }
+    }
+    return [...prepended, currentPath].filter(Boolean).join(path.delimiter);
 }
 function resolveLocalBinary(binName, enrichedPath) {
     const dirs = String(enrichedPath || "")
@@ -151,7 +317,7 @@ function resolveLocalBinary(binName, enrichedPath) {
         .map((d) => d.trim().replace(/^"|"$/g, ""))
         .filter(Boolean);
     const exts = process.platform === "win32"
-        ? [".cmd", ".exe", ".bat", ""]
+        ? [".exe", ".cmd", ".bat", ""]
         : [""];
     for (const dir of dirs) {
         for (const ext of exts) {
@@ -167,6 +333,27 @@ function resolveLocalBinary(binName, enrichedPath) {
         }
     }
     return null;
+}
+function buildSafeCliSpawnSpec(binName, args, enrichedPath) {
+    const resolved = resolveLocalBinary(binName, enrichedPath);
+    const target = resolved || binName;
+    if (process.platform !== "win32" || /\.exe$/i.test(target)) {
+        return {
+            command: target,
+            args,
+            shell: false,
+            windowsVerbatimArguments: false,
+        };
+    }
+    const comspec = process.env.ComSpec || "cmd.exe";
+    const quoteWinToken = (tok) => /[\s"&|<>^()]/.test(tok) ? `"${tok.replace(/"/g, '""')}"` : tok;
+    const innerCmd = [`"${target}"`, ...args.map(quoteWinToken)].join(" ");
+    return {
+        command: comspec,
+        args: ["/d", "/s", "/c", `"${innerCmd}"`],
+        shell: false,
+        windowsVerbatimArguments: true,
+    };
 }
 function listPersonalSkillTargets() {
     const home = os.homedir();
@@ -196,8 +383,14 @@ function listPersonalSkillTargets() {
 function isSensitive(seg) {
     return seg === ".git" || FORBIDDEN_PATTERNS.some((re) => re.test(seg));
 }
+function normalizeWinDriveCase(p) {
+    if (process.platform === "win32" && /^[a-z]:[\\/]/i.test(p)) {
+        return p[0].toUpperCase() + p.slice(1);
+    }
+    return p;
+}
 function isInsideRoot(root, target) {
-    const rel = path.relative(root, target);
+    const rel = path.relative(normalizeWinDriveCase(root), normalizeWinDriveCase(target));
     return !rel || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 function normalizeRel(raw) {
@@ -285,38 +478,81 @@ function parseCsvSimple(text, delimiter) {
         truncated: rows.length - 1 > 500,
     };
 }
-const SYSTEM_BLOCKED_PREFIXES_WIN = ["c:\\windows", "c:\\program files", "c:\\programdata"];
-const SYSTEM_BLOCKED_PREFIXES_POSIX = ["/etc", "/proc", "/sys", "/dev", "/boot", "/root/.ssh"];
+const SYSTEM_BLOCKED_PREFIXES_POSIX = [
+    "/etc",
+    "/private/etc",
+    "/system",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/root/.ssh",
+    "/var/root/.ssh",
+    "/private/var/root/.ssh",
+];
 function isBlockedSystemDir(absPath) {
     const norm = absPath.toLowerCase();
     if (process.platform === "win32") {
-        return SYSTEM_BLOCKED_PREFIXES_WIN.some((p) => norm === p || norm.startsWith(p + "\\"));
+        const winBlocked = [
+            process.env.SystemRoot || "c:\\windows",
+            process.env.ProgramFiles || "c:\\program files",
+            process.env["ProgramFiles(x86)"] || "c:\\program files (x86)",
+            process.env.ProgramData || "c:\\programdata",
+        ]
+            .filter(Boolean)
+            .map((s) => String(s).toLowerCase().replace(/\\+$/, ""));
+        return winBlocked.some((p) => norm === p || norm.startsWith(p + "\\"));
     }
     if (norm === "/")
         return true;
     return SYSTEM_BLOCKED_PREFIXES_POSIX.some((p) => norm === p || norm.startsWith(p + "/"));
 }
 function createLocalFileHandlers(projectDir, projectId, options = {}) {
-    const defaultRoot = fs.existsSync(path.resolve(projectDir || os.homedir()))
-        ? fs.realpathSync(path.resolve(projectDir || os.homedir()))
+    const expandedInitDir = expandTildePath(projectDir || os.homedir());
+    const defaultRoot = fs.existsSync(path.resolve(expandedInitDir))
+        ? fs.realpathSync(path.resolve(expandedInitDir))
         : os.homedir();
     const isHostBridge = !projectId || projectId === "*";
     const allowRunner = Boolean(options.allowRunner);
     const SAFE_MODEL_RE = /^[A-Za-z0-9._:/-]{1,80}$/;
     const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/-]{1,120}$/;
     function resolveRoot(params) {
-        if (isHostBridge && params && typeof params.projectLocalPath === "string" && params.projectLocalPath.trim()) {
-            const candidate = path.resolve(params.projectLocalPath.trim());
-            if (!fs.existsSync(candidate) || !fs.statSync(candidate).isDirectory()) {
-                throw new Error(`你的电脑上不存在该本地目录: ${candidate}`);
+        const targetProjectId = (params && typeof params.projectId === "string" && params.projectId.trim()) ||
+            (!isHostBridge ? projectId : "");
+        if (isHostBridge) {
+            const rawParamPath = params && typeof params.projectLocalPath === "string" ? params.projectLocalPath.trim() : "";
+            if (rawParamPath && !isForeignOsPath(rawParamPath)) {
+                const candidate = path.resolve(expandTildePath(rawParamPath));
+                if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+                    const real = fs.realpathSync(candidate);
+                    if (isBlockedSystemDir(real)) {
+                        throw new Error(`安全限制：禁止将系统敏感目录作为项目目录 (${real})`);
+                    }
+                    if (targetProjectId) {
+                        registerLocalProjectPath(targetProjectId, real);
+                    }
+                    return real;
+                }
             }
-            const real = fs.realpathSync(candidate);
-            if (isBlockedSystemDir(real)) {
-                throw new Error(`安全限制：禁止将系统敏感目录作为项目目录 (${real})`);
+            // Fallback to this workstation's own local project-paths.json registry (mixed-OS team isolation!)
+            if (targetProjectId) {
+                const registered = lookupLocalProjectPath(targetProjectId);
+                if (registered && !isForeignOsPath(registered)) {
+                    const candidate = path.resolve(expandTildePath(registered));
+                    if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+                        const real = fs.realpathSync(candidate);
+                        if (!isBlockedSystemDir(real)) {
+                            return real;
+                        }
+                    }
+                }
             }
-            return real;
-        }
-        if (isHostBridge && (!params || !params.projectLocalPath)) {
+            if (rawParamPath && isForeignOsPath(rawParamPath)) {
+                throw new Error(`该项目当前记录的路径 (${rawParamPath}) 属于其他操作系统的协作成员电脑。请在你的电脑 (${os.hostname()} · ${getPlatformDisplayName()}) 上绑定或克隆本机项目目录`);
+            }
+            if (rawParamPath) {
+                throw new Error(`你的电脑上不存在该本地目录: ${path.resolve(expandTildePath(rawParamPath))}`);
+            }
             throw new Error("该项目尚未绑定你电脑上的本地目录");
         }
         return defaultRoot;
@@ -459,7 +695,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             };
         }
         const fallback = os.homedir();
-        let targetDir = rawDir ? path.resolve(rawDir) : fallback;
+        let targetDir = rawDir ? path.resolve(expandTildePath(rawDir)) : fallback;
         if (!fs.existsSync(targetDir))
             targetDir = fallback;
         try {
@@ -899,7 +1135,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             .replace(/[^A-Za-z0-9._-]/g, "-")
             .slice(0, 64);
         const targetDir = params.targetDir && String(params.targetDir).trim()
-            ? path.resolve(String(params.targetDir).trim())
+            ? path.resolve(expandTildePath(String(params.targetDir).trim()))
             : path.resolve(os.homedir(), "ospec-projects", rawRepoName);
         if (isBlockedSystemDir(targetDir)) {
             throw new Error(`安全限制：禁止克隆至系统目录 (${targetDir})`);
@@ -916,6 +1152,9 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 timeout: 120000,
                 windowsHide: true,
             });
+        }
+        if (params.projectId) {
+            registerLocalProjectPath(params.projectId, targetDir);
         }
         if (params.projectId && params.workbenchUrl) {
             const ospecDir = path.join(targetDir, ".ospec");
@@ -1067,8 +1306,16 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 if (!isInsideRoot(wtPath, dst))
                     continue;
                 try {
-                    if (fs.lstatSync(dst).isSymbolicLink())
-                        fs.unlinkSync(dst);
+                    if (fs.lstatSync(dst).isSymbolicLink()) {
+                        try {
+                            fs.unlinkSync(dst);
+                        }
+                        catch {
+                            if (process.platform === "win32") {
+                                fs.rmdirSync(dst);
+                            }
+                        }
+                    }
                 }
                 catch { /* ignore */ }
             }
@@ -1108,7 +1355,12 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 : "";
             const suffix = Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 4);
             const dirTag = labelSlug ? `${safeTask}-${labelSlug}-${suffix}` : `${safeTask}-${suffix}`;
-            const wtBase = path.join(os.tmpdir(), "ospec-worktrees");
+            let canonicalTmp = os.tmpdir();
+            try {
+                canonicalTmp = fs.realpathSync(canonicalTmp);
+            }
+            catch { /* keep default tmpdir */ }
+            const wtBase = path.join(canonicalTmp, "ospec-worktrees");
             fs.mkdirSync(wtBase, { recursive: true });
             const candidateWt = path.join(wtBase, dirTag);
             const reuseBranch = params.reuseBranch ? String(params.reuseBranch).trim() : "";
@@ -1147,22 +1399,22 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                     provisionSummary = notes.join(" · ");
             }
         }
-        let command = "claude";
-        let args = ["-p"];
-        const shell = process.platform === "win32";
+        let binName = "claude";
+        let cliArgs = ["-p"];
         if (runner === "codex") {
-            command = "codex";
-            args = ["exec", "-"];
+            binName = "codex";
+            cliArgs = ["exec", "-"];
         }
         else if (runner === "agy") {
             const hasAgy = Boolean(resolveLocalBinary("agy", enrichedPath));
             const hasGemini = Boolean(resolveLocalBinary("gemini", enrichedPath));
-            command = hasAgy ? "agy" : hasGemini ? "gemini" : "agy";
-            args = ["-p"];
+            binName = hasAgy ? "agy" : hasGemini ? "gemini" : "agy";
+            cliArgs = ["-p"];
         }
         if (model) {
-            args.push("--model", model);
+            cliArgs.push("--model", model);
         }
+        const spawnSpec = buildSafeCliSpawnSpec(binName, cliArgs, enrichedPath);
         const state = {
             status: "running",
             exitCode: null,
@@ -1176,7 +1428,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 {
                     ts: new Date().toISOString(),
                     stream: "system",
-                    text: `在你的电脑 (${os.hostname()}) 启动 ${command}，目录：${workingDir}${branchName ? ` (隔离分支 ${branchName})` : ""}${provisionSummary ? ` · ${provisionSummary}` : ""}`,
+                    text: `在你的电脑 (${os.hostname()} · ${getPlatformDisplayName()}) 启动 ${binName}，目录：${workingDir}${branchName ? ` (隔离分支 ${branchName})` : ""}${provisionSummary ? ` · ${provisionSummary}` : ""}`,
                 },
             ],
             child: null,
@@ -1190,9 +1442,10 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                     state.logs.shift();
             }
         };
-        const child = spawn(command, args, {
+        const child = spawn(spawnSpec.command, spawnSpec.args, {
             cwd: workingDir,
-            shell,
+            shell: spawnSpec.shell,
+            windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
             windowsHide: true,
             detached: process.platform !== "win32",
             stdio: ["pipe", "pipe", "pipe"],
@@ -1236,7 +1489,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                         "user.email=bridge@ospec.local",
                         "commit",
                         "-m",
-                        `feat(${params.taskCode || "ospec"}): automated changes via ${command}`,
+                        `feat(${params.taskCode || "ospec"}): automated changes via ${binName}`,
                     ]);
                 }
                 if (worktreePath && code === 0) {
@@ -1259,7 +1512,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         pruneBridgeRunners();
         return {
             runnerId,
-            commandPreview: `${command} ${args.join(" ")} <stdin:${prompt.length} chars>`.slice(0, 120),
+            commandPreview: `${binName} ${cliArgs.join(" ")} <stdin:${prompt.length} chars>`.slice(0, 120),
             workingDir,
             worktreePath,
             branchName,
@@ -1330,18 +1583,19 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         const canonicalRoot = resolveRoot(params);
         const prompt = String(params.prompt || "");
         const enrichedPath = getEnrichedPath();
-        let command = "claude";
-        let args = ["-p"];
+        let binName = "claude";
+        let cliArgs = ["-p"];
         if (runner === "codex") {
-            command = "codex";
-            args = ["exec", "--sandbox", "read-only", "-"];
+            binName = "codex";
+            cliArgs = ["exec", "--sandbox", "read-only", "-"];
         }
         else if (runner === "agy") {
             const hasAgy = Boolean(resolveLocalBinary("agy", enrichedPath));
             const hasGemini = Boolean(resolveLocalBinary("gemini", enrichedPath));
-            command = hasAgy ? "agy" : hasGemini ? "gemini" : "agy";
-            args = ["-p"];
+            binName = hasAgy ? "agy" : hasGemini ? "gemini" : "agy";
+            cliArgs = ["-p"];
         }
+        const spawnSpec = buildSafeCliSpawnSpec(binName, cliArgs, enrichedPath);
         return new Promise((resolve) => {
             let out = "";
             let done = false;
@@ -1353,9 +1607,10 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             };
             let child;
             try {
-                child = spawn(command, args, {
+                child = spawn(spawnSpec.command, spawnSpec.args, {
                     cwd: canonicalRoot,
-                    shell: process.platform === "win32",
+                    shell: spawnSpec.shell,
+                    windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
                     windowsHide: true,
                     stdio: ["pipe", "pipe", "pipe"],
                     env: { ...process.env, PATH: enrichedPath },
@@ -1535,6 +1790,51 @@ function getPersonalBridgeStatus() {
         logFile: getBridgeLogPath(),
     };
 }
+function setupBridgeDaemonLogRedirect() {
+    const logFile = process.env.OSPEC_DAEMON_LOG_FILE && process.env.OSPEC_DAEMON_LOG_FILE.trim();
+    if (!logFile)
+        return;
+    try {
+        fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    }
+    catch {
+        return;
+    }
+    const writeLog = (chunk) => {
+        try {
+            const text = typeof chunk === "string"
+                ? chunk
+                : Buffer.isBuffer(chunk)
+                    ? chunk.toString("utf8")
+                    : String(chunk ?? "");
+            if (text)
+                fs.appendFileSync(logFile, text, "utf8");
+        }
+        catch {
+            // never crash worker on transient log error
+        }
+    };
+    process.stdout.write = ((chunk, encOrCb, cb) => {
+        writeLog(chunk);
+        const fn = typeof encOrCb === "function" ? encOrCb : typeof cb === "function" ? cb : null;
+        if (fn)
+            fn();
+        return true;
+    });
+    process.stderr.write = ((chunk, encOrCb, cb) => {
+        writeLog(chunk);
+        const fn = typeof encOrCb === "function" ? encOrCb : typeof cb === "function" ? cb : null;
+        if (fn)
+            fn();
+        return true;
+    });
+    process.on("uncaughtException", (err) => {
+        writeLog(`[${new Date().toISOString()}] [bridge:uncaughtException] ${err?.stack || err}\n`);
+    });
+    process.on("unhandledRejection", (reason) => {
+        writeLog(`[${new Date().toISOString()}] [bridge:unhandledRejection] ${String(reason)}\n`);
+    });
+}
 function stopPersonalBridgeDaemon() {
     const state = readBridgeState();
     if (state.pid && isPidAlive(state.pid)) {
@@ -1543,7 +1843,12 @@ function stopPersonalBridgeDaemon() {
                 execFileSync("taskkill", ["/PID", String(state.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
             }
             else {
-                process.kill(state.pid, "SIGTERM");
+                try {
+                    process.kill(-state.pid, "SIGTERM");
+                }
+                catch {
+                    process.kill(state.pid, "SIGTERM");
+                }
             }
         }
         catch {
@@ -1577,7 +1882,6 @@ function ensurePersonalBridgeDaemon({ workbenchUrl, allowRunner = true }) {
     const cliEntry = path.resolve(__dirname, "..", "cli.js");
     const logPath = getBridgeLogPath();
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
-    const outFd = fs.openSync(logPath, "a");
     const workerArgs = [cliEntry, "bridge", "--daemon-worker", "--url", normalizedUrl];
     if (allowRunner) {
         workerArgs.push("--allow-runner");
@@ -1586,14 +1890,10 @@ function ensurePersonalBridgeDaemon({ workbenchUrl, allowRunner = true }) {
         cwd: os.homedir(),
         detached: true,
         windowsHide: true,
-        stdio: ["ignore", outFd, outFd],
-        env: { ...process.env },
+        stdio: "ignore",
+        env: { ...process.env, OSPEC_DAEMON_LOG_FILE: logPath },
     });
     child.unref();
-    try {
-        fs.closeSync(outFd);
-    }
-    catch { /* ignore */ }
     const nextState = {
         running: true,
         pid: child.pid,
@@ -1675,7 +1975,7 @@ class BridgeCommand extends BaseCommand {
         let explicitUrl;
         for (let i = 0; i < args.length; i += 1) {
             if (args[i] === "--path" && args[i + 1]) {
-                projectDir = path.resolve(args[i + 1]);
+                projectDir = path.resolve(expandTildePath(args[i + 1]));
                 explicitPath = true;
                 i += 1;
             }
@@ -1712,7 +2012,11 @@ class BridgeCommand extends BaseCommand {
         }
         const effectiveProjectId = explicitPath && auth.projectId ? auth.projectId : (args.includes("--daemon-worker") ? "*" : (auth.projectId || "*"));
         const effectiveDir = effectiveProjectId === "*" ? os.homedir() : projectDir;
-        if (!args.includes("--daemon-worker")) {
+        if (args.includes("--daemon-worker")) {
+            setupBridgeDaemonLogRedirect();
+            console.log(`[${new Date().toISOString()}] [bridge] Personal workstation daemon online (PID ${process.pid} · ${os.hostname()} · ${getPlatformDisplayName()}) -> ${auth.workbenchUrl}`);
+        }
+        else {
             this.info(`正在将你的开发机 (${os.hostname()} · ${getPlatformDisplayName()}) 桥接到工作台 ${auth.workbenchUrl} (${allowRunner ? "已授权调用本机 AI CLI" : "只读安全模式"}) ...`);
         }
         const runner = startBackgroundBridgeLoop({
@@ -1723,10 +2027,12 @@ class BridgeCommand extends BaseCommand {
             silent: args.includes("--daemon-worker"),
             allowRunner,
         });
-        process.on("SIGINT", () => {
+        const shutdown = () => {
             runner.stop();
             process.exit(0);
-        });
+        };
+        process.on("SIGINT", shutdown);
+        process.on("SIGTERM", shutdown);
         await runner.promise;
     }
 }

@@ -6,7 +6,7 @@ const path = require("path");
 const { BaseCommand } = require("./BaseCommand");
 const { WorkbenchCommand } = require("./WorkbenchCommand");
 const { getKbHelpText } = require("../utils/subcommandHelp");
-const { resolveWorkbenchAuth } = require("../workbench/config");
+const { expandTildePath, resolveWorkbenchAuth } = require("../workbench/config");
 const { WorkbenchClient } = require("../workbench/client");
 const { auditLocalKbCoverage, bootstrapLocalKb, locateLocalKbSlices, migrateExternalWorkflowKb, rebuildLocalLivingIndex, scanLocalFourLayerKb, } = require("../workbench/kb-engine");
 function parseArgs(args) {
@@ -57,7 +57,7 @@ class KbCommand extends BaseCommand {
             return;
         }
         const { flags, positionals } = parseArgs(rest);
-        const projectDir = path.resolve(String(flags.path || process.cwd()));
+        const projectDir = path.resolve(expandTildePath(String(flags.path || process.cwd())));
         switch (action) {
             case "init":
             case "bootstrap": {

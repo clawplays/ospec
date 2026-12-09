@@ -31,8 +31,14 @@ const RECOMMENDED_TEMPLATES = [
 function isSensitive(name) {
     return SENSITIVE_RE.some((re) => re.test(name));
 }
+function normalizeWinDriveCase(p) {
+    if (process.platform === "win32" && typeof p === "string" && /^[a-z]:[\\/]/i.test(p)) {
+        return p[0].toUpperCase() + p.slice(1);
+    }
+    return p;
+}
 function isInsideRoot(root, candidate) {
-    const rel = path.relative(root, candidate);
+    const rel = path.relative(normalizeWinDriveCase(root), normalizeWinDriveCase(candidate));
     return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 function normPath(raw) {

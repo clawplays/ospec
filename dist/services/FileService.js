@@ -1,7 +1,4 @@
 "use strict";
-/**
- * File system service.
- */
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
     var desc = Object.getOwnPropertyDescriptor(m, k);
@@ -37,6 +34,9 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.fileService = exports.FileService = exports.EXECUTABLE_FILE_MODE = void 0;
+/**
+ * File system service.
+ */
 const fs_1 = require("fs");
 const async_hooks_1 = require("async_hooks");
 const crypto_1 = require("crypto");
@@ -195,7 +195,8 @@ class FileService {
      * friends). Returns without chmod on Windows, where the bit does not exist.
      */
     async writeExecutableFile(filePath, content) {
-        await this.writeFile(filePath, content, { mode: exports.EXECUTABLE_FILE_MODE });
+        const lfNormalized = content.replace(/\r\n/g, '\n');
+        await this.writeFile(filePath, lfNormalized, { mode: exports.EXECUTABLE_FILE_MODE });
     }
     /**
      * Repair the execute bit on an already-written file. Resolves to true when

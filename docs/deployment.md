@@ -166,3 +166,9 @@ ospec status
 ospec bridge status
 ospec bridge start --read-only   # Optional: restrict remote Web UI to read-only file/diff browsing
 ```
+
+### Mixed-OS Team Workspace Isolation (Windows + macOS + Linux / WSL2)
+
+When developers across Windows (`E:\Project\app`), macOS (`~/code/app` or `/Users/alice/code/app`), and Linux (`/home/bob/app`) collaborate on the same cloud project:
+- Ospec stores per-member workspace bindings in `project_member_paths` on the server and caches local bindings in `~/.ospec/project-paths.json` on each workstation, automatically filtering out foreign-OS paths so teammates never overwrite each other's local directory binding;
+- `ospec clone` and Web UI **1-Click Clone / Pull** automatically detect system proxies across Windows Registry, macOS `scutil --proxy` (HTTP/HTTPS/SOCKS5), and Linux `http_proxy` / GNOME `gsettings`.

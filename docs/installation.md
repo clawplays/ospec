@@ -6,7 +6,11 @@ Install Ospec globally via the official `@clawplays/ospec-cli` npm package (`osp
 
 - **Ospec CLI**: Node.js `>= 18`, npm `>= 8`
 - **Ospec Web Workbench (`ospec server start`)**: Node.js `>= 22.5` (uses Node's built-in `node:sqlite` with zero external DB or build dependencies)
-- **Supported Platforms**: macOS (Apple Silicon & Intel, with automatic Homebrew/pnpm/bun `PATH` discovery), Windows, and Linux
+- **First-Class Cross-OS Support**:
+  - **macOS (Apple Silicon `arm64` & Intel `x64`)**: Automatic `PATH` discovery for Homebrew, MacPorts, `nvm`, `fnm`, `volta`, `asdf`, `mise`, `pnpm`, `yarn`, `bun`, and `cargo`; automatic `scutil --proxy` HTTP/HTTPS/SOCKS5 system proxy detection; `/private/var` worktree symlink canonicalization; and native MacBook Trackpad two-finger 2D pan, pinch-to-zoom, and `⌘K` / `⌘+Enter` shortcuts on the Infinite Canvas.
+  - **Linux (Ubuntu / Debian / CentOS / Alpine / Headless SSH) & FreeBSD**: Clean detached daemon spawning (`stdio: 'ignore'` + `OSPEC_DAEMON_LOG_FILE`) so remote `ssh user@host "ospec server start"` exits immediately without hanging SSH sessions; automatic Linuxbrew, Snap, `nvm`, `volta`, `mise`, `pnpm`, and `http_proxy` / GNOME `gsettings` proxy discovery; graceful `SIGTERM` → `SIGKILL` SQLite WAL shutdown.
+  - **Windows (PowerShell / CMD / Git Bash) & WSL2**: CVE-2024-27980-safe `.cmd`/`.exe` invocation (`shell: false` with full support for spaces and CJK characters in user profile paths), multi-drive `C:\` / `D:\` / `E:\` visual folder picker, Windows Registry system proxy auto-detection, safe NTFS Junction worktree teardown, and automatic `Linux (WSL2)` identification.
+  - **Mixed-OS Multi-Developer Teams**: When teammates on Windows (`E:\Project\app`), macOS (`/Users/alice/app`), and Linux (`/home/bob/app`) collaborate on the same project, Ospec isolates each member's local workspace path (`project_member_paths` + workstation `~/.ospec/project-paths.json` + `~/...` tilde expansion) with zero overwrite collisions or foreign-OS path leaks.
 
 ---
 
@@ -24,7 +28,7 @@ ospec --version
 ospec --help
 ```
 
-`ospec skill install --all` automatically installs the `ospec-workbench` skill across all major local AI coding harnesses:
+Global `npm install -g @clawplays/ospec-cli` runs best-effort skill sync automatically, and `ospec skill install --all` installs all four managed skills (`ospec`, `ospec-change`, `ospec-goal`, `ospec-workbench`) across all major local AI coding harnesses:
 - **Codex**: `~/.codex/skills/ospec-workbench`
 - **Claude Code**: `~/.claude/skills/ospec-workbench`
 - **Antigravity / Gemini CLI**: `~/.gemini/config/skills/ospec-workbench`

@@ -41,7 +41,11 @@ function shouldSkip() {
 }
 
 function getManagedSkillNames() {
-  return ['ospec', 'ospec-change', 'ospec-goal'];
+  return ['ospec', 'ospec-change', 'ospec-goal', 'ospec-workbench'];
+}
+
+function getManagedSkillProviders() {
+  return ['codex', 'claude', 'agy', 'cursor'];
 }
 
 /** Loads the built CLI. Only ever called from inside `main`'s try. */
@@ -84,8 +88,13 @@ async function main() {
     const dist = loadDist();
 
     for (const skillName of getManagedSkillNames()) {
-      await installManagedSkill(dist, 'codex', skillName);
-      await installManagedSkill(dist, 'claude', skillName);
+      for (const provider of getManagedSkillProviders()) {
+        try {
+          await installManagedSkill(dist, provider, skillName);
+        } catch {
+          // Best-effort per provider across Windows / macOS / Linux
+        }
+      }
     }
 
     await runPostSyncMaintenance(dist);

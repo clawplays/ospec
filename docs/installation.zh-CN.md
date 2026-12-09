@@ -6,7 +6,11 @@
 
 - **Ospec CLI 基础命令**：Node.js `>= 18`，npm `>= 8`
 - **Ospec Web 协同工作台（`ospec server start`）**：Node.js `>= 22.5`（使用 Node 原生 `node:sqlite`，零外部数据库与编译依赖）
-- **支持操作系统**：macOS（Apple Silicon / Intel，自动注入 Homebrew / pnpm / bun `PATH`）、Windows、Linux
+- **全操作系统原生适配**：
+  - **macOS（Apple Silicon `arm64` / Intel `x64`）**：自动识别并注入 Homebrew、MacPorts、`nvm`、`fnm`、`volta`、`asdf`、`mise`、`pnpm`、`yarn`、`bun`、`cargo` 全局二进制 `PATH`；自动识别 `scutil --proxy` 系统代理与 `/private/var` Worktree 软链；网页 2D 无限画布原生支持 MacBook 触控板双指平移、捏合缩放及 `⌘K` / `⌘+Enter` 快捷键。
+  - **Linux（Ubuntu / Debian / CentOS / Alpine / Headless SSH）与 FreeBSD**：后台常驻进程采用零文件描述符继承分离（`stdio: 'ignore'` + `OSPEC_DAEMON_LOG_FILE`），SSH 远程执行 `ospec server start` 或 `ospec bridge start` 立即退出绝不挂起会话；自动探测 Linuxbrew、Snap、`nvm`、`volta`、`mise`、`pnpm` 与 `http_proxy` / GNOME 系统代理。
+  - **Windows（PowerShell / CMD / Git Bash）与 WSL2**：兼容 Node 20.12+/22+/24+ 安全进程拉起规范（自动处理含空格/中文用户名路径的 `.cmd` / `.exe`，绝不触发 `EINVAL`）；支持 `C:\` / `D:\` / `E:\` 多盘符可视化目录选择器、Windows 注册表系统代理探测、NTFS Junction 零拷贝依赖安全卸载，以及 `Linux (WSL2)` 环境自动识别。
+  - **跨操作系统混合团队协同**：Windows（`E:\Project\app`）、macOS（`/Users/alice/app`）与 Linux（`/home/bob/app`）成员共创同一项目时，服务端按成员独立隔离本地路径（`project_member_paths` + 本机 `~/.ospec/project-paths.json` + `~/...` 波浪号自动展开），互不覆盖、绝不跨系统串路径。
 
 ---
 
@@ -24,7 +28,7 @@ ospec --version
 ospec --help
 ```
 
-`ospec skill install --all` 会一键将 `ospec-workbench` 协同技能安装到本机以下 AI 客户端目录：
+`npm install -g @clawplays/ospec-cli` 安装时会自动尽力同步，也可随时手动执行 `ospec skill install --all` 将四套受管技能（`ospec`、`ospec-change`、`ospec-goal`、`ospec-workbench`）一键安装到本机以下 AI 客户端目录：
 - **Codex**：`~/.codex/skills/ospec-workbench`
 - **Claude Code**：`~/.claude/skills/ospec-workbench`
 - **Antigravity / Gemini CLI**：`~/.gemini/config/skills/ospec-workbench`

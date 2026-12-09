@@ -1,4 +1,3 @@
-"use strict";
 const __ospecModuleTag = {};
 void __ospecModuleTag;
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -12,7 +11,7 @@ const readline = require("readline");
 const { execFileSync } = require("child_process");
 const { BaseCommand } = require("./BaseCommand");
 const { FeatureLocator } = require("../services/FeatureLocator");
-const { detectGitBranch, detectGitRemoteUrl, normalizeWorkbenchUrl, resolveWorkbenchAuth, saveWorkbenchCredential, writeProjectWorkbenchConfig, } = require("../workbench/config");
+const { detectGitBranch, detectGitRemoteUrl, expandTildePath, normalizeWorkbenchUrl, resolveWorkbenchAuth, saveWorkbenchCredential, writeProjectWorkbenchConfig, } = require("../workbench/config");
 const { WorkbenchClient } = require("../workbench/client");
 const { ensurePersonalBridgeDaemon } = require("./BridgeCommand");
 function getConnectHelpText() {
@@ -173,7 +172,7 @@ class WorkbenchCommand extends BaseCommand {
     async connect(args = []) {
         const { positionals, flags } = parseFlags(args);
         const asJson = Boolean(flags.json);
-        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const targetDir = path.resolve(typeof flags.path === "string" ? expandTildePath(flags.path) : process.cwd());
         const existingAuth = resolveWorkbenchAuth(targetDir, {
             workbenchUrl: positionals[0] || (typeof flags.url === "string" ? flags.url : undefined),
             token: typeof flags.token === "string" ? flags.token : undefined,
@@ -381,7 +380,7 @@ class WorkbenchCommand extends BaseCommand {
     async handleStatus(args) {
         const { flags } = parseFlags(args);
         const asJson = Boolean(flags.json);
-        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const targetDir = path.resolve(typeof flags.path === "string" ? expandTildePath(flags.path) : process.cwd());
         const auth = resolveWorkbenchAuth(targetDir);
         if (!auth.workbenchUrl || !auth.projectId) {
             const res = {
@@ -502,7 +501,7 @@ class WorkbenchCommand extends BaseCommand {
         }
         const { positionals, flags } = parseFlags(args.slice(1));
         const asJson = Boolean(flags.json);
-        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const targetDir = path.resolve(typeof flags.path === "string" ? expandTildePath(flags.path) : process.cwd());
         const { client, projectId } = this.requireBoundContext(targetDir, flags);
         const name = (typeof flags.name === "string" ? flags.name.trim() : "") || (positionals[0] ? String(positionals[0]).trim() : "");
         if (!name) {
@@ -523,7 +522,7 @@ class WorkbenchCommand extends BaseCommand {
         const sub = args[0];
         const { positionals, flags } = parseFlags(args.slice(1));
         const asJson = Boolean(flags.json);
-        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const targetDir = path.resolve(typeof flags.path === "string" ? expandTildePath(flags.path) : process.cwd());
         const { client, projectId } = this.requireBoundContext(targetDir, flags);
         if (sub === "list") {
             const res = await client.listTasks({
@@ -888,7 +887,7 @@ class WorkbenchCommand extends BaseCommand {
         const { positionals, flags } = parseFlags(firstIsSub ? args.slice(1) : args);
         const asJson = Boolean(flags.json);
         const isPreview = mode === "parse" || Boolean(flags.preview) || Boolean(flags["dry-run"]);
-        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const targetDir = path.resolve(typeof flags.path === "string" ? expandTildePath(flags.path) : process.cwd());
         const { client, projectId } = this.requireBoundContext(targetDir, flags);
         const fileArg = positionals[0] ||
             (typeof flags.file === "string" ? flags.file : "") ||
@@ -937,7 +936,7 @@ class WorkbenchCommand extends BaseCommand {
     async handleWaves(args) {
         const { flags } = parseFlags(args);
         const asJson = Boolean(flags.json);
-        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const targetDir = path.resolve(typeof flags.path === "string" ? expandTildePath(flags.path) : process.cwd());
         const { client, projectId } = this.requireBoundContext(targetDir, flags);
         const plan = await client.getWaves(projectId);
         if (asJson) {
@@ -962,7 +961,7 @@ class WorkbenchCommand extends BaseCommand {
         const sub = args[0];
         const { flags } = parseFlags(args.slice(1));
         const asJson = Boolean(flags.json);
-        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const targetDir = path.resolve(typeof flags.path === "string" ? expandTildePath(flags.path) : process.cwd());
         if (sub === "locate") {
             const feature = typeof flags.feature === "string" ? flags.feature : undefined;
             const file = typeof flags.file === "string" ? flags.file : undefined;
@@ -1081,7 +1080,7 @@ class WorkbenchCommand extends BaseCommand {
     async handleQuickChange(args) {
         const { positionals, flags } = parseFlags(args);
         const asJson = Boolean(flags.json);
-        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const targetDir = path.resolve(typeof flags.path === "string" ? expandTildePath(flags.path) : process.cwd());
         const { client, projectId } = this.requireBoundContext(targetDir, flags);
         const title = (typeof flags.title === "string" && flags.title.trim()) || positionals[0] || "";
         if (!title) {
@@ -1123,7 +1122,7 @@ class WorkbenchCommand extends BaseCommand {
     async handleArchiveRecord(args) {
         const { flags } = parseFlags(args);
         const asJson = Boolean(flags.json);
-        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const targetDir = path.resolve(typeof flags.path === "string" ? expandTildePath(flags.path) : process.cwd());
         const { client, projectId } = this.requireBoundContext(targetDir, flags);
         const track = flags.track === "change" ? "change" : "goal";
         const res = await client.archiveWorkflowRecord(projectId, {

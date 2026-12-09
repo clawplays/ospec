@@ -13,16 +13,75 @@ exports.readProjectWorkbenchConfig = readProjectWorkbenchConfig;
 exports.writeProjectWorkbenchConfig = writeProjectWorkbenchConfig;
 exports.detectGitRemoteUrl = detectGitRemoteUrl;
 exports.detectGitBranch = detectGitBranch;
+exports.expandTildePath = expandTildePath;
+exports.getProjectPathsRegistryPath = getProjectPathsRegistryPath;
+exports.readLocalProjectPathsRegistry = readLocalProjectPathsRegistry;
+exports.registerLocalProjectPath = registerLocalProjectPath;
+exports.lookupLocalProjectPath = lookupLocalProjectPath;
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
+function expandTildePath(rawPath) {
+    const trimmed = String(rawPath || "").trim();
+    if (!trimmed)
+        return trimmed;
+    if (trimmed === "~")
+        return os.homedir();
+    if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+        return path.join(os.homedir(), trimmed.slice(2));
+    }
+    return trimmed;
+}
 function getCredentialsDir() {
     const custom = String(process.env.OSPEC_HOME || "").trim();
     if (custom) {
-        return path.resolve(custom);
+        return path.resolve(expandTildePath(custom));
     }
     return path.join(os.homedir(), ".ospec");
+}
+function getProjectPathsRegistryPath() {
+    return path.join(getCredentialsDir(), "project-paths.json");
+}
+function readLocalProjectPathsRegistry() {
+    const regPath = getProjectPathsRegistryPath();
+    if (!fs.existsSync(regPath))
+        return {};
+    try {
+        const parsed = JSON.parse(fs.readFileSync(regPath, "utf8"));
+        if (parsed && typeof parsed === "object" && parsed.projects && typeof parsed.projects === "object") {
+            return parsed.projects;
+        }
+        return {};
+    }
+    catch {
+        return {};
+    }
+}
+function registerLocalProjectPath(projectId, localPath) {
+    const pid = String(projectId || "").trim();
+    const lp = String(localPath || "").trim();
+    if (!pid || pid === "*" || !lp)
+        return;
+    try {
+        const resolved = path.resolve(expandTildePath(lp));
+        const projects = readLocalProjectPathsRegistry();
+        projects[pid] = resolved;
+        const regPath = getProjectPathsRegistryPath();
+        fs.mkdirSync(path.dirname(regPath), { recursive: true });
+        fs.writeFileSync(regPath, JSON.stringify({ version: "1.0", updatedAt: new Date().toISOString(), projects }, null, 2) + "\n", "utf8");
+    }
+    catch {
+        // best-effort local path cache
+    }
+}
+function lookupLocalProjectPath(projectId) {
+    const pid = String(projectId || "").trim();
+    if (!pid || pid === "*")
+        return null;
+    const projects = readLocalProjectPathsRegistry();
+    const candidate = projects[pid];
+    return typeof candidate === "string" && candidate.trim() ? candidate.trim() : null;
 }
 function getCredentialsPath() {
     return path.join(getCredentialsDir(), "credentials.json");
@@ -31,10 +90,10 @@ function getServerStatePath() {
     return path.join(getCredentialsDir(), "workbench-server.json");
 }
 function getProjectWorkbenchConfigPath(projectDir) {
-    return path.join(path.resolve(projectDir || process.cwd()), ".ospec", "project.json");
+    return path.join(path.resolve(expandTildePath(projectDir || process.cwd())), ".ospec", "project.json");
 }
 function getLegacyProjectConfigPath(projectDir) {
-    return path.join(path.resolve(projectDir || process.cwd()), ".ospec", "config.json");
+    return path.join(path.resolve(expandTildePath(projectDir || process.cwd())), ".ospec", "config.json");
 }
 function normalizeWorkbenchUrl(rawUrl) {
     const trimmed = String(rawUrl || "").trim();
@@ -117,6 +176,7 @@ function writeProjectWorkbenchConfig(projectDir, ospecConfig) {
     const cfgPath = getProjectWorkbenchConfigPath(projectDir);
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     const existing = readProjectWorkbenchConfig(projectDir) || {};
+    const resolvedDir = path.resolve(expandTildePath(projectDir || process.cwd()));
     const safeConfig = {
         ...existing,
         ospecVersion: "3.0",
@@ -124,13 +184,16 @@ function writeProjectWorkbenchConfig(projectDir, ospecConfig) {
         workbenchUrl: ospecConfig.workbenchUrl ? normalizeWorkbenchUrl(ospecConfig.workbenchUrl) : (existing.workbenchUrl || null),
         projectId: ospecConfig.projectId || existing.projectId || null,
         projectCode: ospecConfig.projectCode || existing.projectCode || null,
-        projectName: ospecConfig.projectName || existing.projectName || path.basename(path.resolve(projectDir || process.cwd())),
+        projectName: ospecConfig.projectName || existing.projectName || path.basename(resolvedDir),
         industry: ospecConfig.industry || existing.industry || "saas",
-        localPath: ospecConfig.localPath || path.resolve(projectDir || process.cwd()),
+        localPath: ospecConfig.localPath ? path.resolve(expandTildePath(ospecConfig.localPath)) : resolvedDir,
         gitRemoteUrl: ospecConfig.gitRemoteUrl !== undefined ? ospecConfig.gitRemoteUrl : (existing.gitRemoteUrl || null),
         boundAt: new Date().toISOString(),
     };
     fs.writeFileSync(cfgPath, JSON.stringify(safeConfig, null, 2) + "\n", "utf8");
+    if (safeConfig.projectId && safeConfig.localPath) {
+        registerLocalProjectPath(safeConfig.projectId, safeConfig.localPath);
+    }
     return { cfgPath, config: safeConfig };
 }
 function resolveWorkbenchAuth(projectDir, overrides = {}) {

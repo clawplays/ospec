@@ -10,6 +10,17 @@ const { BaseCommand } = require("./BaseCommand");
 const { getServerStatePath } = require("../workbench/config");
 const { getServerHelpText } = require("../utils/subcommandHelp");
 const DEFAULT_PORT = 3456;
+function expandTildePath(inputPath) {
+    const trimmed = String(inputPath || "").trim();
+    if (!trimmed)
+        return trimmed;
+    if (trimmed === "~")
+        return os.homedir();
+    if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+        return path.join(os.homedir(), trimmed.slice(2));
+    }
+    return trimmed;
+}
 function parseFlags(args) {
     const flags = {};
     for (let i = 0; i < args.length; i += 1) {
@@ -115,7 +126,7 @@ class ServerCommand extends BaseCommand {
         let useBundledMjs = false;
         let workbenchDir;
         if (flags.dir) {
-            workbenchDir = path.resolve(String(flags.dir));
+            workbenchDir = path.resolve(expandTildePath(String(flags.dir)));
             if (fs.existsSync(path.join(workbenchDir, "server.mjs")) && !fs.existsSync(path.join(workbenchDir, "server", "index.ts"))) {
                 useBundledMjs = true;
             }
@@ -124,7 +135,7 @@ class ServerCommand extends BaseCommand {
             workbenchDir = path.resolve(process.cwd());
         }
         else if (state.workbenchDir && fs.existsSync(path.join(String(state.workbenchDir), "server", "index.ts"))) {
-            workbenchDir = path.resolve(String(state.workbenchDir));
+            workbenchDir = path.resolve(expandTildePath(String(state.workbenchDir)));
         }
         else if (fs.existsSync(bundledBundleEntry)) {
             useBundledMjs = true;
@@ -141,9 +152,9 @@ class ServerCommand extends BaseCommand {
         }
         const defaultBundledDbPath = path.join(os.homedir(), ".ospec", "data", "workbench.db");
         const resolvedDbPath = flags.db
-            ? path.resolve(String(flags.db))
+            ? path.resolve(expandTildePath(String(flags.db)))
             : process.env.WORKBENCH_DB_PATH
-                ? path.resolve(process.env.WORKBENCH_DB_PATH)
+                ? path.resolve(expandTildePath(process.env.WORKBENCH_DB_PATH))
                 : useBundledMjs
                     ? (state.dbPath || defaultBundledDbPath)
                     : undefined;
@@ -167,12 +178,12 @@ class ServerCommand extends BaseCommand {
         const logDir = path.join(path.dirname(getServerStatePath()), "logs");
         fs.mkdirSync(logDir, { recursive: true });
         const logFile = path.join(logDir, "workbench.log");
-        const outFd = fs.openSync(logFile, "a");
         const env = {
             ...process.env,
             HOST: host,
             PORT: String(port),
             NODE_ENV: "production",
+            OSPEC_DAEMON_LOG_FILE: logFile,
         };
         if (resolvedDbPath) {
             fs.mkdirSync(path.dirname(resolvedDbPath), { recursive: true });
@@ -185,7 +196,7 @@ class ServerCommand extends BaseCommand {
                 env,
                 detached: true,
                 windowsHide: true,
-                stdio: ["ignore", outFd, outFd],
+                stdio: "ignore",
             });
         }
         else {
@@ -196,23 +207,22 @@ class ServerCommand extends BaseCommand {
                     env,
                     detached: true,
                     windowsHide: true,
-                    stdio: ["ignore", outFd, outFd],
+                    stdio: "ignore",
                 });
             }
             else {
-                const cmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-                child = spawn(cmd, ["start"], {
+                const cmd = process.platform === "win32" ? (process.env.ComSpec || "cmd.exe") : "pnpm";
+                const cmdArgs = process.platform === "win32" ? ["/d", "/s", "/c", "pnpm start"] : ["start"];
+                child = spawn(cmd, cmdArgs, {
                     cwd: workbenchDir,
                     env,
                     detached: true,
                     windowsHide: true,
-                    shell: process.platform === "win32",
-                    stdio: ["ignore", outFd, outFd],
+                    stdio: "ignore",
                 });
             }
         }
         child.unref();
-        fs.closeSync(outFd);
         // Wait up to 12s for /api/health to respond
         let healthy = false;
         for (let attempt = 0; attempt < 24; attempt += 1) {
@@ -262,7 +272,28 @@ class ServerCommand extends BaseCommand {
                     });
                 }
                 else {
-                    process.kill(state.pid, "SIGTERM");
+                    try {
+                        process.kill(-state.pid, "SIGTERM");
+                    }
+                    catch {
+                        process.kill(state.pid, "SIGTERM");
+                    }
+                    for (let i = 0; i < 25; i += 1) {
+                        if (!isPidAlive(state.pid))
+                            break;
+                        await new Promise((r) => setTimeout(r, 100));
+                    }
+                    if (isPidAlive(state.pid)) {
+                        try {
+                            process.kill(-state.pid, "SIGKILL");
+                        }
+                        catch {
+                            try {
+                                process.kill(state.pid, "SIGKILL");
+                            }
+                            catch { /* ignore */ }
+                        }
+                    }
                 }
                 stopped = true;
             }
