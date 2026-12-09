@@ -1,4 +1,5 @@
-"use strict";
+const __ospecModuleTag = {};
+void __ospecModuleTag;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getCredentialsPath = getCredentialsPath;
 exports.getServerStatePath = getServerStatePath;
@@ -12,12 +13,10 @@ exports.readProjectWorkbenchConfig = readProjectWorkbenchConfig;
 exports.writeProjectWorkbenchConfig = writeProjectWorkbenchConfig;
 exports.detectGitRemoteUrl = detectGitRemoteUrl;
 exports.detectGitBranch = detectGitBranch;
-
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-
 function getCredentialsDir() {
     const custom = String(process.env.OSPEC_HOME || "").trim();
     if (custom) {
@@ -25,23 +24,18 @@ function getCredentialsDir() {
     }
     return path.join(os.homedir(), ".ospec");
 }
-
 function getCredentialsPath() {
     return path.join(getCredentialsDir(), "credentials.json");
 }
-
 function getServerStatePath() {
     return path.join(getCredentialsDir(), "workbench-server.json");
 }
-
 function getProjectWorkbenchConfigPath(projectDir) {
     return path.join(path.resolve(projectDir || process.cwd()), ".ospec", "project.json");
 }
-
 function getLegacyProjectConfigPath(projectDir) {
     return path.join(path.resolve(projectDir || process.cwd()), ".ospec", "config.json");
 }
-
 function normalizeWorkbenchUrl(rawUrl) {
     const trimmed = String(rawUrl || "").trim();
     if (!trimmed) {
@@ -54,7 +48,6 @@ function normalizeWorkbenchUrl(rawUrl) {
     }
     return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;
 }
-
 function readCredentialsStore() {
     const credPath = getCredentialsPath();
     if (!fs.existsSync(credPath)) {
@@ -71,11 +64,11 @@ function readCredentialsStore() {
             defaultWorkbenchUrl: typeof parsed.defaultWorkbenchUrl === "string" ? parsed.defaultWorkbenchUrl : null,
             entries: parsed.entries && typeof parsed.entries === "object" ? parsed.entries : {},
         };
-    } catch {
+    }
+    catch {
         return { version: "1.0", defaultWorkbenchUrl: null, entries: {} };
     }
 }
-
 function saveWorkbenchCredential(workbenchUrl, token) {
     const normalized = normalizeWorkbenchUrl(workbenchUrl);
     if (!normalized) {
@@ -98,7 +91,6 @@ function saveWorkbenchCredential(workbenchUrl, token) {
     });
     return { credPath, workbenchUrl: normalized };
 }
-
 function readProjectWorkbenchConfig(projectDir) {
     const primaryPath = getProjectWorkbenchConfigPath(projectDir);
     const legacyPath = getLegacyProjectConfigPath(projectDir);
@@ -112,11 +104,11 @@ function readProjectWorkbenchConfig(projectDir) {
             return null;
         }
         return parsed;
-    } catch {
+    }
+    catch {
         return null;
     }
 }
-
 /**
  * Write ONLY non-secret project binding metadata to `<repo>/.ospec/project.json`.
  * Never stores PAT or credentials inside the repository.
@@ -141,26 +133,20 @@ function writeProjectWorkbenchConfig(projectDir, ospecConfig) {
     fs.writeFileSync(cfgPath, JSON.stringify(safeConfig, null, 2) + "\n", "utf8");
     return { cfgPath, config: safeConfig };
 }
-
 function resolveWorkbenchAuth(projectDir, overrides = {}) {
     const projectConfig = readProjectWorkbenchConfig(projectDir);
     const store = readCredentialsStore();
-
-    const rawUrl =
-        overrides.workbenchUrl ||
+    const rawUrl = overrides.workbenchUrl ||
         process.env.OSPEC_WORKBENCH_URL ||
         (projectConfig && projectConfig.workbenchUrl) ||
         store.defaultWorkbenchUrl ||
         "";
     const workbenchUrl = rawUrl ? normalizeWorkbenchUrl(rawUrl) : "";
-
     const storedEntry = workbenchUrl ? store.entries[workbenchUrl] : null;
-    const token =
-        overrides.token ||
+    const token = overrides.token ||
         process.env.OSPEC_WORKBENCH_TOKEN ||
         (storedEntry && storedEntry.token) ||
         null;
-
     return {
         workbenchUrl,
         token,
@@ -168,7 +154,6 @@ function resolveWorkbenchAuth(projectDir, overrides = {}) {
         projectId: overrides.projectId || (projectConfig && projectConfig.projectId) || null,
     };
 }
-
 function detectGitRemoteUrl(projectDir) {
     try {
         const out = execFileSync("git", ["config", "--get", "remote.origin.url"], {
@@ -176,13 +161,14 @@ function detectGitRemoteUrl(projectDir) {
             encoding: "utf8",
             stdio: ["ignore", "pipe", "ignore"],
             timeout: 3000,
+            windowsHide: true,
         }).trim();
         return out || null;
-    } catch {
+    }
+    catch {
         return null;
     }
 }
-
 function detectGitBranch(projectDir) {
     try {
         const out = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
@@ -190,9 +176,11 @@ function detectGitBranch(projectDir) {
             encoding: "utf8",
             stdio: ["ignore", "pipe", "ignore"],
             timeout: 3000,
+            windowsHide: true,
         }).trim();
         return out && out !== "HEAD" ? out : "main";
-    } catch {
+    }
+    catch {
         return "main";
     }
 }

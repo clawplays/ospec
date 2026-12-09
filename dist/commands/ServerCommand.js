@@ -1,7 +1,7 @@
-"use strict";
+const __ospecModuleTag = {};
+void __ospecModuleTag;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ServerCommand = void 0;
-
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -9,14 +9,13 @@ const { spawn, execFileSync } = require("child_process");
 const { BaseCommand } = require("./BaseCommand");
 const { getServerStatePath } = require("../workbench/config");
 const { getServerHelpText } = require("../utils/subcommandHelp");
-
 const DEFAULT_PORT = 3456;
-
 function parseFlags(args) {
     const flags = {};
     for (let i = 0; i < args.length; i += 1) {
         const arg = args[i];
-        if (!arg.startsWith("--")) continue;
+        if (!arg.startsWith("--"))
+            continue;
         const eq = arg.indexOf("=");
         if (eq > 0) {
             flags[arg.slice(2, eq)] = arg.slice(eq + 1);
@@ -27,39 +26,40 @@ function parseFlags(args) {
         if (next && !next.startsWith("--")) {
             flags[key] = next;
             i += 1;
-        } else {
+        }
+        else {
             flags[key] = true;
         }
     }
     return flags;
 }
-
 function readServerState() {
     const p = getServerStatePath();
-    if (!fs.existsSync(p)) return {};
+    if (!fs.existsSync(p))
+        return {};
     try {
         return JSON.parse(fs.readFileSync(p, "utf8")) || {};
-    } catch {
+    }
+    catch {
         return {};
     }
 }
-
 function writeServerState(state) {
     const p = getServerStatePath();
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, JSON.stringify(state, null, 2) + "\n", "utf8");
 }
-
 function isPidAlive(pid) {
-    if (!pid || !Number.isInteger(pid)) return false;
+    if (!pid || !Number.isInteger(pid))
+        return false;
     try {
         process.kill(pid, 0);
         return true;
-    } catch {
+    }
+    catch {
         return false;
     }
 }
-
 async function probeHealth(port) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2000);
@@ -68,19 +68,20 @@ async function probeHealth(port) {
             signal: controller.signal,
         });
         return res.ok;
-    } catch {
+    }
+    catch {
         return false;
-    } finally {
+    }
+    finally {
         clearTimeout(timer);
     }
 }
-
 function resolveTsxCliPath(workbenchDir) {
     const candidate = path.join(workbenchDir, "node_modules", "tsx", "dist", "cli.mjs");
-    if (fs.existsSync(candidate)) return candidate;
+    if (fs.existsSync(candidate))
+        return candidate;
     return null;
 }
-
 class ServerCommand extends BaseCommand {
     async execute(action = "status", ...rest) {
         if (!action || action === "help" || action === "--help" || action === "-h" || rest.includes("--help") || rest.includes("-h")) {
@@ -104,7 +105,6 @@ class ServerCommand extends BaseCommand {
                 process.exitCode = 1;
         }
     }
-
     async start(args) {
         const flags = parseFlags(args);
         const state = readServerState();
@@ -112,7 +112,6 @@ class ServerCommand extends BaseCommand {
         const host = String(flags.host || process.env.HOST || "0.0.0.0");
         const bundledBundleDir = path.resolve(__dirname, "..", "workbench-app");
         const bundledBundleEntry = path.join(bundledBundleDir, "server.mjs");
-
         let useBundledMjs = false;
         let workbenchDir;
         if (flags.dir) {
@@ -120,26 +119,26 @@ class ServerCommand extends BaseCommand {
             if (fs.existsSync(path.join(workbenchDir, "server.mjs")) && !fs.existsSync(path.join(workbenchDir, "server", "index.ts"))) {
                 useBundledMjs = true;
             }
-        } else if (fs.existsSync(path.join(process.cwd(), "server", "index.ts"))) {
-            workbenchDir = path.resolve(process.cwd());
-        } else if (state.workbenchDir && fs.existsSync(path.join(String(state.workbenchDir), "server", "index.ts"))) {
-            workbenchDir = path.resolve(String(state.workbenchDir));
-        } else if (fs.existsSync(bundledBundleEntry)) {
-            useBundledMjs = true;
-            workbenchDir = bundledBundleDir;
-        } else {
+        }
+        else if (fs.existsSync(path.join(process.cwd(), "server", "index.ts"))) {
             workbenchDir = path.resolve(process.cwd());
         }
-
+        else if (state.workbenchDir && fs.existsSync(path.join(String(state.workbenchDir), "server", "index.ts"))) {
+            workbenchDir = path.resolve(String(state.workbenchDir));
+        }
+        else if (fs.existsSync(bundledBundleEntry)) {
+            useBundledMjs = true;
+            workbenchDir = bundledBundleDir;
+        }
+        else {
+            workbenchDir = path.resolve(process.cwd());
+        }
         const serverEntry = useBundledMjs
             ? path.join(workbenchDir, "server.mjs")
             : path.join(workbenchDir, "server", "index.ts");
         if (!fs.existsSync(serverEntry)) {
-            throw new Error(
-                `未找到 Ospec 工作台运行入口：${serverEntry}\n请确认已安装完整 @clawplays/ospec-cli 或使用 --dir 指定目录。`,
-            );
+            throw new Error(`未找到 Ospec 工作台运行入口：${serverEntry}\n请确认已安装完整 @clawplays/ospec-cli 或使用 --dir 指定目录。`);
         }
-
         const defaultBundledDbPath = path.join(os.homedir(), ".ospec", "data", "workbench.db");
         const resolvedDbPath = flags.db
             ? path.resolve(String(flags.db))
@@ -148,7 +147,6 @@ class ServerCommand extends BaseCommand {
                 : useBundledMjs
                     ? (state.dbPath || defaultBundledDbPath)
                     : undefined;
-
         if (await probeHealth(port)) {
             const nextState = {
                 ...state,
@@ -166,12 +164,10 @@ class ServerCommand extends BaseCommand {
             this.success(`Ospec 工作台已在独立后台运行：http://localhost:${port}`);
             return;
         }
-
         const logDir = path.join(path.dirname(getServerStatePath()), "logs");
         fs.mkdirSync(logDir, { recursive: true });
         const logFile = path.join(logDir, "workbench.log");
         const outFd = fs.openSync(logFile, "a");
-
         const env = {
             ...process.env,
             HOST: host,
@@ -182,7 +178,6 @@ class ServerCommand extends BaseCommand {
             fs.mkdirSync(path.dirname(resolvedDbPath), { recursive: true });
             env.WORKBENCH_DB_PATH = resolvedDbPath;
         }
-
         let child;
         if (useBundledMjs) {
             child = spawn(process.execPath, [serverEntry], {
@@ -192,7 +187,8 @@ class ServerCommand extends BaseCommand {
                 windowsHide: true,
                 stdio: ["ignore", outFd, outFd],
             });
-        } else {
+        }
+        else {
             const tsxCli = resolveTsxCliPath(workbenchDir);
             if (tsxCli) {
                 child = spawn(process.execPath, [tsxCli, serverEntry], {
@@ -202,7 +198,8 @@ class ServerCommand extends BaseCommand {
                     windowsHide: true,
                     stdio: ["ignore", outFd, outFd],
                 });
-            } else {
+            }
+            else {
                 const cmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
                 child = spawn(cmd, ["start"], {
                     cwd: workbenchDir,
@@ -216,7 +213,6 @@ class ServerCommand extends BaseCommand {
         }
         child.unref();
         fs.closeSync(outFd);
-
         // Wait up to 12s for /api/health to respond
         let healthy = false;
         for (let attempt = 0; attempt < 24; attempt += 1) {
@@ -226,7 +222,6 @@ class ServerCommand extends BaseCommand {
                 break;
             }
         }
-
         const nextState = {
             workbenchDir,
             dbPath: resolvedDbPath || null,
@@ -237,11 +232,9 @@ class ServerCommand extends BaseCommand {
             startedAt: new Date().toISOString(),
         };
         writeServerState(nextState);
-
         if (!healthy) {
             throw new Error(`工作台启动超时，请查看日志：${logFile}`);
         }
-
         if (flags.json) {
             console.log(JSON.stringify({ running: true, ...nextState }, null, 2));
             return;
@@ -255,28 +248,28 @@ class ServerCommand extends BaseCommand {
         this.info(`  进程 PID: ${child.pid}`);
         this.info(`  日志文件: ${logFile}`);
     }
-
     async stop(args) {
         const flags = parseFlags(args);
         const state = readServerState();
         const port = Number(flags.port || state.port || DEFAULT_PORT);
         let stopped = false;
-
         if (state.pid && isPidAlive(state.pid)) {
             try {
                 if (process.platform === "win32") {
                     execFileSync("taskkill", ["/PID", String(state.pid), "/T", "/F"], {
                         stdio: "ignore",
+                        windowsHide: true,
                     });
-                } else {
+                }
+                else {
                     process.kill(state.pid, "SIGTERM");
                 }
                 stopped = true;
-            } catch {
+            }
+            catch {
                 // fallback below
             }
         }
-
         writeServerState({ ...state, pid: null, stoppedAt: new Date().toISOString() });
         if (flags.json) {
             console.log(JSON.stringify({ stopped, port }, null, 2));
@@ -284,11 +277,11 @@ class ServerCommand extends BaseCommand {
         }
         if (stopped) {
             this.success(`已停止 OSpec 3.0 工作台后台进程（原端口 ${port}）`);
-        } else {
+        }
+        else {
             this.info(`未检测到正在运行的受管工作台进程（端口 ${port}）`);
         }
     }
-
     async status(args) {
         const flags = parseFlags(args);
         const state = readServerState();
@@ -316,10 +309,10 @@ class ServerCommand extends BaseCommand {
         console.log(`MCP:       ${result.mcpEndpoint}`);
         console.log(`PID:       ${result.pid || "(none)"}`);
         console.log(`Directory: ${result.workbenchDir || "(not configured)"}`);
-        if (result.logFile) console.log(`Log:       ${result.logFile}`);
+        if (result.logFile)
+            console.log(`Log:       ${result.logFile}`);
         console.log("");
     }
-
     async logs(args) {
         const flags = parseFlags(args);
         const state = readServerState();
@@ -333,5 +326,4 @@ class ServerCommand extends BaseCommand {
         console.log(lines.slice(-count).join("\n"));
     }
 }
-
 exports.ServerCommand = ServerCommand;

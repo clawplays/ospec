@@ -112,29 +112,27 @@ function getEnrichedPath() {
         .join(path.delimiter);
 }
 function resolveLocalBinary(binName, enrichedPath) {
-    const locator = process.platform === "win32" ? "where.exe" : "which";
-    try {
-        const out = execFileSync(locator, [binName], {
-            encoding: "utf8",
-            timeout: 2500,
-            stdio: ["ignore", "pipe", "ignore"],
-            env: { ...process.env, PATH: enrichedPath },
-        });
-        const lines = String(out || "")
-            .split(/\r?\n/)
-            .map((l) => l.trim())
-            .filter(Boolean);
-        if (lines.length === 0)
-            return null;
-        if (process.platform === "win32") {
-            const preferred = lines.find((l) => /\.(cmd|exe|bat)$/i.test(l));
-            return preferred || lines[0];
+    const dirs = String(enrichedPath || "")
+        .split(path.delimiter)
+        .map((d) => d.trim().replace(/^"|"$/g, ""))
+        .filter(Boolean);
+    const exts = process.platform === "win32"
+        ? [".cmd", ".exe", ".bat", ""]
+        : [""];
+    for (const dir of dirs) {
+        for (const ext of exts) {
+            const candidate = path.join(dir, ext && binName.toLowerCase().endsWith(ext) ? binName : `${binName}${ext}`);
+            try {
+                if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+                    return candidate;
+                }
+            }
+            catch {
+                // ignore unreadable PATH entries
+            }
         }
-        return lines[0];
     }
-    catch {
-        return null;
-    }
+    return null;
 }
 function listPersonalSkillTargets() {
     const home = os.homedir();
@@ -680,6 +678,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 encoding: "utf8",
                 timeout: 12000,
                 maxBuffer: 4 * 1024 * 1024,
+                windowsHide: true,
                 stdio: ["ignore", "pipe", "pipe"],
             });
         }
@@ -782,11 +781,12 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         if (ahead > 0) {
             try {
                 if (strategy === "squash") {
-                    execFileSync("git", ["merge", "--squash", branchName], { cwd: canonicalRoot, stdio: "pipe", timeout: 15000 });
+                    execFileSync("git", ["merge", "--squash", branchName], { cwd: canonicalRoot, stdio: "pipe", timeout: 15000, windowsHide: true });
                     execFileSync("git", ["-c", "user.name=OSpec Workbench", "-c", "user.email=workbench@ospec.local", "commit", "-m", commitMsg], {
                         cwd: canonicalRoot,
                         stdio: "pipe",
                         timeout: 15000,
+                        windowsHide: true,
                     });
                 }
                 else {
@@ -794,6 +794,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                         cwd: canonicalRoot,
                         stdio: "pipe",
                         timeout: 15000,
+                        windowsHide: true,
                     });
                 }
             }
@@ -905,6 +906,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         const child = spawn(command, args, {
             cwd: workingDir,
             shell,
+            windowsHide: true,
             detached: process.platform !== "win32",
             stdio: ["pipe", "pipe", "pipe"],
             env: { ...process.env, PATH: enrichedPath },
@@ -982,7 +984,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         if (rec && rec.child && rec.child.pid) {
             try {
                 if (process.platform === "win32") {
-                    execFileSync("taskkill", ["/PID", String(rec.child.pid), "/T", "/F"], { stdio: "ignore" });
+                    execFileSync("taskkill", ["/PID", String(rec.child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
                 }
                 else {
                     process.kill(-rec.child.pid, "SIGTERM");
@@ -1150,7 +1152,7 @@ function stopPersonalBridgeDaemon() {
     if (state.pid && isPidAlive(state.pid)) {
         try {
             if (process.platform === "win32") {
-                execFileSync("taskkill", ["/PID", String(state.pid), "/T", "/F"], { stdio: "ignore" });
+                execFileSync("taskkill", ["/PID", String(state.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
             }
             else {
                 process.kill(state.pid, "SIGTERM");
