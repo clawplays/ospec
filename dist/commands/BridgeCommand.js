@@ -14,12 +14,7 @@ const path = require("path");
 const { execFileSync, spawn } = require("child_process");
 const { BaseCommand } = require("./BaseCommand");
 const { getCredentialsPath, resolveWorkbenchAuth } = require("../workbench/config");
-const {
-    auditLocalKbCoverage,
-    locateLocalKbSlices,
-    rebuildLocalLivingIndex,
-    scanLocalFourLayerKb,
-} = require("../workbench/kb-engine");
+const { auditLocalKbCoverage, locateLocalKbSlices, rebuildLocalLivingIndex, scanLocalFourLayerKb, } = require("../workbench/kb-engine");
 const IGNORED_DIRS = new Set([
     ".git",
     ".ospec",
@@ -692,7 +687,23 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         if (requestedBranch && SAFE_GIT_REF_RE.test(requestedBranch)) {
             const hasBranch = safeGitIn(canonicalRoot, ["rev-parse", "--verify", requestedBranch]);
             if (hasBranch) {
+                const headBranch = safeGitIn(canonicalRoot, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim() || "HEAD";
                 const commitSha = safeGitIn(canonicalRoot, ["rev-parse", "--short", requestedBranch])?.trim() || null;
+                let branchIntegration = null;
+                if (requestedBranch !== headBranch) {
+                    const lrRaw = (safeGitIn(canonicalRoot, ["rev-list", "--left-right", "--count", `HEAD...${requestedBranch}`]) || "").trim();
+                    const [behindStr, aheadStr] = lrRaw.split(/\s+/);
+                    const behindCount = Number.parseInt(behindStr || "0", 10) || 0;
+                    const aheadCount = Number.parseInt(aheadStr || "0", 10) || 0;
+                    branchIntegration = {
+                        branchName: requestedBranch,
+                        targetBranch: headBranch,
+                        aheadCount,
+                        behindCount,
+                        alreadyMerged: aheadCount === 0,
+                        canMerge: aheadCount > 0,
+                    };
+                }
                 const nameStatus = safeGitIn(canonicalRoot, ["diff", "--name-status", `HEAD...${requestedBranch}`]) || "";
                 const files = [];
                 for (const line of nameStatus.split(/\r?\n/)) {
@@ -712,7 +723,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                     truncated = true;
                 }
                 if (files.length > 0 || diffText.trim().length > 0) {
-                    return { source: "bridge", branch: requestedBranch, commitSha, clean: files.length === 0, truncated, files, diffText };
+                    return { source: "bridge", branch: requestedBranch, commitSha, clean: files.length === 0, truncated, files, diffText, branchIntegration };
                 }
             }
         }
@@ -813,6 +824,117 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             }
         }
     }
+    const DEFAULT_SHARED_DIRS = ["node_modules", ".venv", "venv", "vendor", "client/node_modules", "server/node_modules", "web/node_modules", "workbench/node_modules"];
+    const DEFAULT_COPY_FILES = [".env", ".env.local", ".env.development", ".env.development.local", ".npmrc"];
+    function provisionBridgeWorktree(repoRoot, wtPath) {
+        let sharedDirs = [...DEFAULT_SHARED_DIRS];
+        let copyFiles = [...DEFAULT_COPY_FILES];
+        const recipeFile = path.join(repoRoot, ".ospec", "worktree.json");
+        if (fs.existsSync(recipeFile)) {
+            try {
+                const parsed = JSON.parse(fs.readFileSync(recipeFile, "utf8"));
+                if (Array.isArray(parsed.sharedDirs))
+                    sharedDirs = parsed.sharedDirs;
+                if (Array.isArray(parsed.copyFiles))
+                    copyFiles = parsed.copyFiles;
+            }
+            catch { /* ignore */ }
+        }
+        const wtInclude = path.join(repoRoot, ".worktreeinclude");
+        if (fs.existsSync(wtInclude)) {
+            try {
+                for (const line of fs.readFileSync(wtInclude, "utf8").split(/\r?\n/)) {
+                    const t = line.trim();
+                    if (t && !t.startsWith("#"))
+                        copyFiles.push(t);
+                }
+            }
+            catch { /* ignore */ }
+        }
+        const linkedDirs = [];
+        const copiedFiles = [];
+        for (const rawRel of sharedDirs) {
+            const rel = String(rawRel || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+            if (!rel || rel.includes("..") || rel.includes(".git"))
+                continue;
+            const src = path.resolve(repoRoot, ...rel.split("/"));
+            const dst = path.resolve(wtPath, ...rel.split("/"));
+            if (!isInsideRoot(repoRoot, src) || !isInsideRoot(wtPath, dst))
+                continue;
+            if (!fs.existsSync(src) || fs.existsSync(dst))
+                continue;
+            try {
+                if (!fs.statSync(src).isDirectory())
+                    continue;
+                fs.mkdirSync(path.dirname(dst), { recursive: true });
+                fs.symlinkSync(src, dst, process.platform === "win32" ? "junction" : "dir");
+                linkedDirs.push(rel);
+            }
+            catch { /* ignore */ }
+        }
+        for (const rawRel of copyFiles) {
+            const rel = String(rawRel || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+            if (!rel || rel.includes("..") || rel.includes(".git"))
+                continue;
+            const src = path.resolve(repoRoot, ...rel.split("/"));
+            const dst = path.resolve(wtPath, ...rel.split("/"));
+            if (!isInsideRoot(repoRoot, src) || !isInsideRoot(wtPath, dst))
+                continue;
+            if (!fs.existsSync(src) || fs.existsSync(dst))
+                continue;
+            try {
+                const st = fs.lstatSync(src);
+                if (!st.isFile() || st.isSymbolicLink() || st.size > 512 * 1024)
+                    continue;
+                fs.mkdirSync(path.dirname(dst), { recursive: true });
+                fs.copyFileSync(src, dst);
+                copiedFiles.push(rel);
+            }
+            catch { /* ignore */ }
+        }
+        try {
+            if (linkedDirs.length > 0) {
+                fs.writeFileSync(`${wtPath}..ospec-worktree-links.json`, JSON.stringify({ linkedDirs, copiedFiles }), "utf8");
+            }
+        }
+        catch { /* ignore */ }
+        return { linkedDirs, copiedFiles };
+    }
+    function teardownBridgeWorktree(wtPath) {
+        if (!wtPath)
+            return;
+        const sidecar = `${wtPath}..ospec-worktree-links.json`;
+        let tracked = [...DEFAULT_SHARED_DIRS];
+        if (fs.existsSync(sidecar)) {
+            try {
+                const p = JSON.parse(fs.readFileSync(sidecar, "utf8"));
+                if (Array.isArray(p.linkedDirs))
+                    tracked = Array.from(new Set([...tracked, ...p.linkedDirs]));
+            }
+            catch { /* ignore */ }
+        }
+        if (fs.existsSync(wtPath)) {
+            for (const rel of tracked) {
+                const clean = String(rel || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+                if (!clean || clean.includes(".."))
+                    continue;
+                const dst = path.resolve(wtPath, ...clean.split("/"));
+                if (!isInsideRoot(wtPath, dst))
+                    continue;
+                try {
+                    if (fs.lstatSync(dst).isSymbolicLink())
+                        fs.unlinkSync(dst);
+                }
+                catch { /* ignore */ }
+            }
+        }
+        if (fs.existsSync(sidecar)) {
+            try {
+                fs.unlinkSync(sidecar);
+            }
+            catch { /* ignore */ }
+        }
+    }
     function handleRunnerSpawn(params) {
         assertRunnerAllowed();
         const runnerId = params.runnerId || `brgrun-${Date.now().toString(36)}`;
@@ -833,18 +955,51 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         let workingDir = canonicalRoot;
         let worktreePath = null;
         let branchName = null;
+        let provisionSummary = null;
         if (params.useWorktree && safeGitIn(canonicalRoot, ["rev-parse", "--is-inside-work-tree"])?.trim() === "true") {
             const safeTask = String(params.taskCode || "task").toLowerCase().replace(/[^a-z0-9-]+/g, "-");
-            const suffix = Date.now().toString(36).slice(-4);
-            const candidateBranch = `ospec/${safeTask}-${suffix}`;
+            const labelSlug = params.branchLabel
+                ? String(params.branchLabel).toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 14)
+                : "";
+            const suffix = Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 4);
+            const dirTag = labelSlug ? `${safeTask}-${labelSlug}-${suffix}` : `${safeTask}-${suffix}`;
             const wtBase = path.join(os.tmpdir(), "ospec-worktrees");
             fs.mkdirSync(wtBase, { recursive: true });
-            const candidateWt = path.join(wtBase, `${safeTask}-${suffix}`);
-            const added = safeGitIn(canonicalRoot, ["worktree", "add", "-b", candidateBranch, candidateWt, "HEAD"]);
-            if (added !== null && fs.existsSync(candidateWt)) {
-                workingDir = candidateWt;
-                worktreePath = candidateWt;
-                branchName = candidateBranch;
+            const candidateWt = path.join(wtBase, dirTag);
+            const reuseBranch = params.reuseBranch ? String(params.reuseBranch).trim() : "";
+            let reused = false;
+            if (reuseBranch && SAFE_GIT_REF_RE.test(reuseBranch) && !reuseBranch.startsWith("-")) {
+                if (safeGitIn(canonicalRoot, ["rev-parse", "--verify", reuseBranch])) {
+                    safeGitIn(canonicalRoot, ["worktree", "prune"]);
+                    const out = safeGitIn(canonicalRoot, ["worktree", "add", candidateWt, reuseBranch]);
+                    if (out !== null && fs.existsSync(candidateWt)) {
+                        workingDir = candidateWt;
+                        worktreePath = candidateWt;
+                        branchName = reuseBranch;
+                        reused = true;
+                    }
+                }
+            }
+            if (!reused) {
+                const candidateBranch = `ospec/${dirTag}`;
+                const added = safeGitIn(canonicalRoot, ["worktree", "add", "-b", candidateBranch, candidateWt, "HEAD"]);
+                if (added !== null && fs.existsSync(candidateWt)) {
+                    workingDir = candidateWt;
+                    worktreePath = candidateWt;
+                    branchName = candidateBranch;
+                }
+            }
+            if (worktreePath) {
+                const prov = provisionBridgeWorktree(canonicalRoot, worktreePath);
+                const notes = [];
+                if (reused)
+                    notes.push(`复用原任务分支 ${branchName}`);
+                if (prov.linkedDirs.length > 0)
+                    notes.push(`零拷贝共享依赖 [${prov.linkedDirs.join(", ")}]`);
+                if (prov.copiedFiles.length > 0)
+                    notes.push(`同步配置 [${prov.copiedFiles.join(", ")}]`);
+                if (notes.length > 0)
+                    provisionSummary = notes.join(" · ");
             }
         }
         let command = "claude";
@@ -876,7 +1031,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 {
                     ts: new Date().toISOString(),
                     stream: "system",
-                    text: `在你的电脑 (${os.hostname()}) 启动 ${command}，目录：${workingDir}${branchName ? ` (隔离分支 ${branchName})` : ""}`,
+                    text: `在你的电脑 (${os.hostname()}) 启动 ${command}，目录：${workingDir}${branchName ? ` (隔离分支 ${branchName})` : ""}${provisionSummary ? ` · ${provisionSummary}` : ""}`,
                 },
             ],
             child: null,
@@ -922,12 +1077,13 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 for (const line of porcelain.split(/\r?\n/)) {
                     if (!line || line.length < 4)
                         continue;
-                    const fp = line.slice(3).trim().replace(/^"|"$/g, "").replace(/\\/g, "/");
-                    if (fp && !isSensitive(path.basename(fp)))
+                    const fp = line.slice(3).trim().replace(/^"|"$/g, "").replace(/\\/g, "/").replace(/\/+$/, "");
+                    const isSharedDep = fp === "node_modules" || fp === ".venv" || fp === "venv" || fp.endsWith("/node_modules");
+                    if (fp && !isSensitive(path.basename(fp)) && !isSharedDep)
                         changed.push(fp);
                 }
                 if (worktreePath && branchName && changed.length > 0) {
-                    safeGitIn(worktreePath, ["add", "-A"]);
+                    safeGitIn(worktreePath, ["add", "--", ...changed]);
                     safeGitIn(worktreePath, [
                         "-c",
                         "user.name=OSpec Bridge",
@@ -937,6 +1093,18 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                         "-m",
                         `feat(${params.taskCode || "ospec"}): automated changes via ${command}`,
                     ]);
+                }
+                if (worktreePath && code === 0) {
+                    teardownBridgeWorktree(worktreePath);
+                    safeGitIn(canonicalRoot, ["worktree", "remove", "--force", worktreePath]);
+                    safeGitIn(canonicalRoot, ["worktree", "prune"]);
+                    if (fs.existsSync(worktreePath)) {
+                        teardownBridgeWorktree(worktreePath);
+                        try {
+                            fs.rmSync(worktreePath, { recursive: true, force: true });
+                        }
+                        catch { /* ignore */ }
+                    }
                 }
                 state.changedFiles = changed;
             }
@@ -950,6 +1118,7 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             workingDir,
             worktreePath,
             branchName,
+            provisionSummary,
         };
     }
     function handleRunnerLogs(params) {
@@ -994,9 +1163,11 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         const wtPath = (rec && rec.worktreePath) || (params && params.worktreePath);
         const repoRoot = (rec && rec.repoRoot) || defaultRoot;
         if (wtPath && fs.existsSync(wtPath)) {
+            teardownBridgeWorktree(wtPath);
             safeGitIn(repoRoot, ["worktree", "remove", "--force", wtPath]);
             safeGitIn(repoRoot, ["worktree", "prune"]);
             if (fs.existsSync(wtPath)) {
+                teardownBridgeWorktree(wtPath);
                 try {
                     fs.rmSync(wtPath, { recursive: true, force: true });
                 }
@@ -1004,6 +1175,75 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             }
         }
         return { cleaned: true };
+    }
+    function handleEvaluatorRun(params) {
+        assertRunnerAllowed();
+        const runner = params.runner || "claude";
+        if (!["claude", "codex", "agy"].includes(runner)) {
+            throw new Error(`不支持的独立审查 CLI 引擎: ${runner}`);
+        }
+        const canonicalRoot = resolveRoot(params);
+        const prompt = String(params.prompt || "");
+        const enrichedPath = getEnrichedPath();
+        let command = "claude";
+        let args = ["-p"];
+        if (runner === "codex") {
+            command = "codex";
+            args = ["exec", "--sandbox", "read-only", "-"];
+        }
+        else if (runner === "agy") {
+            const hasAgy = Boolean(resolveLocalBinary("agy", enrichedPath));
+            const hasGemini = Boolean(resolveLocalBinary("gemini", enrichedPath));
+            command = hasAgy ? "agy" : hasGemini ? "gemini" : "agy";
+            args = ["-p"];
+        }
+        return new Promise((resolve) => {
+            let out = "";
+            let done = false;
+            const finish = (val) => {
+                if (done)
+                    return;
+                done = true;
+                resolve({ output: val });
+            };
+            let child;
+            try {
+                child = spawn(command, args, {
+                    cwd: canonicalRoot,
+                    shell: process.platform === "win32",
+                    windowsHide: true,
+                    stdio: ["pipe", "pipe", "pipe"],
+                    env: { ...process.env, PATH: enrichedPath },
+                });
+            }
+            catch {
+                finish(null);
+                return;
+            }
+            const timer = setTimeout(() => {
+                try {
+                    child.kill("SIGTERM");
+                }
+                catch { /* ignore */ }
+                finish(null);
+            }, 35000);
+            if (child.stdin) {
+                child.stdin.on("error", () => undefined);
+                child.stdin.end(prompt, "utf8");
+            }
+            child.stdout?.on("data", (d) => {
+                if (out.length < 32000)
+                    out += d.toString("utf8");
+            });
+            child.on("error", () => {
+                clearTimeout(timer);
+                finish(null);
+            });
+            child.on("close", (code) => {
+                clearTimeout(timer);
+                finish(code === 0 && out.trim() ? out.trim() : null);
+            });
+        });
     }
     return {
         dispatch(method, params) {
@@ -1043,6 +1283,8 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 return handleRunnerStop(params || {});
             if (method === "runner.cleanupWorktree")
                 return handleRunnerCleanupWorktree(params || {});
+            if (method === "evaluator.run")
+                return handleEvaluatorRun(params || {});
             throw new Error(`Unsupported bridge method: ${method}`);
         },
     };
@@ -1095,7 +1337,7 @@ function startBackgroundBridgeLoop({ workbenchUrl, token, projectId = "*", proje
                     continue;
                 let reply;
                 try {
-                    const data = handlers.dispatch(req.method, req.params);
+                    const data = await handlers.dispatch(req.method, req.params);
                     reply = { bridgeId, requestId: req.requestId, ok: true, data };
                 }
                 catch (err) {

@@ -60,6 +60,11 @@ Ospec Planning & Collaboration Commands:
                                                    - submit deliverables & verification evidence
   ospec work block <runId> --lease <token> --reason "..." [--severity high|medium|low] [--json]
                                                    - report blocker & auto-create project risk
+  ospec work evaluate <taskCodeOrId> [--cross] [--json]
+                                                   - decoupled independent verification (rules + hygiene + optional cross-model blind review)
+  ospec work handoff <taskCodeOrId> [--out <file.md>] [--json]
+                                                   - generate @-handoff cross-client / cross-member context packet
+  ospec work radar [--json]                        - check live multi-developer / multi-wave file collision radar
   ospec kb search --q <query> [--json]             - hybrid knowledge locate (local .ospec + Ospec shared KB)
 `;
 }
@@ -584,6 +589,85 @@ class WorkbenchCommand extends BaseCommand {
             }
             this.warn(`已上报阻塞并生成风险 ${res.risk?.id || ""}: ${reason}`);
             return;
+        }
+        const resolveTaskCodeOrId = async (rawCodeOrId) => {
+            const clean = String(rawCodeOrId || "").trim();
+            if (!clean)
+                throw new Error("请指定任务编号或 ID（如 T01）");
+            const lower = clean.toLowerCase();
+            const listRes = await client.listTasks({ projectId });
+            const tasks = listRes.tasks || [];
+            const exact = tasks.find((t) => t.id === clean ||
+                String(t.code || "").toLowerCase() === lower);
+            if (exact)
+                return exact.id;
+            const suffixMatches = tasks.filter((t) => String(t.code || "").toLowerCase().endsWith(`-${lower}`));
+            if (suffixMatches.length === 1)
+                return suffixMatches[0].id;
+            return clean;
+        };
+        if (sub === "evaluate" || sub === "eval") {
+            const rawTask = positionals[0] || (typeof flags.task === "string" ? flags.task : "");
+            if (!rawTask) {
+                throw new Error("Usage: ospec work evaluate <taskCodeOrId> [--cross] [--runner claude|codex|agy] [--json]");
+            }
+            const taskId = await resolveTaskCodeOrId(rawTask);
+            const report = await client.evaluateTask(projectId, taskId, {
+                mode: flags.cross ? "cross_model" : "fast",
+                preferredRunner: typeof flags.runner === "string" ? flags.runner : null,
+                branchName: typeof flags.branch === "string" ? flags.branch : null,
+            });
+            if (asJson) {
+                console.log(JSON.stringify(report, null, 2));
+                return report;
+            }
+            const icon = report.verdict === "pass" ? "✓" : report.verdict === "warn" ? "⚠" : "✕";
+            this.info(`\n${icon} Ospec 独立验收报告 [${report.verdict.toUpperCase()} · ${report.score}/100] (${report.evaluatorRunner})`);
+            this.info(`  ${report.summary}`);
+            for (const f of report.findings || []) {
+                const loc = f.filePath ? ` (${f.filePath}${f.line ? `:${f.line}` : ""})` : "";
+                this.warn(`  - [${String(f.severity || "").toUpperCase()}]${loc} ${f.title}: ${f.suggestion}`);
+            }
+            return report;
+        }
+        if (sub === "handoff") {
+            const rawTask = positionals[0] || (typeof flags.task === "string" ? flags.task : "");
+            if (!rawTask) {
+                throw new Error("Usage: ospec work handoff <taskCodeOrId> [--out <file.md>] [--json]");
+            }
+            const taskId = await resolveTaskCodeOrId(rawTask);
+            const res = await client.getTaskHandoff(projectId, taskId);
+            if (typeof flags.out === "string" && flags.out.trim()) {
+                const outAbs = path.resolve(targetDir, flags.out.trim());
+                fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+                fs.writeFileSync(outAbs, res.markdown, "utf8");
+                this.success(`已导出跨端接力单 (@-handoff): ${outAbs}`);
+            }
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return res;
+            }
+            console.log(res.markdown);
+            return res;
+        }
+        if (sub === "radar" || sub === "collisions") {
+            const res = await client.getCollisionRadar(projectId);
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return res;
+            }
+            if (!res.collisions || res.collisions.length === 0) {
+                this.success(`并发改文件冲突雷达：安全（当前 ${res.activeTaskCount} 项进行中任务无重叠修改文件）`);
+                return res;
+            }
+            this.warn(`⚠ 并发改文件冲突雷达：检测到 ${res.collisionCount} 个重叠修改文件：`);
+            for (const col of res.collisions) {
+                const who = (col.participants || [])
+                    .map((p) => `[${p.taskCode}] ${p.actorName || p.clientType || "未署名"}`)
+                    .join("  <->  ");
+                this.warn(`  - ${col.filePath} (${col.severity}): ${who}`);
+            }
+            return res;
         }
         throw new Error(`Unknown workbench task action: ${sub || "(empty)"}`);
     }

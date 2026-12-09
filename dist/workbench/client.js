@@ -136,5 +136,14 @@ class WorkbenchClient {
     archiveWorkflowRecord(projectId, payload) {
         return this.request("POST", `/api/projects/${encodeURIComponent(projectId)}/workflows/archive`, payload);
     }
+    evaluateTask(projectId, taskId, payload = {}) {
+        return this.request("POST", `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/evaluate`, payload);
+    }
+    getTaskHandoff(projectId, taskId) {
+        return this.request("GET", `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/handoff`);
+    }
+    getCollisionRadar(projectId) {
+        return this.request("GET", `/api/projects/${encodeURIComponent(projectId)}/collision-radar`);
+    }
 }
 exports.WorkbenchClient = WorkbenchClient;

@@ -160,9 +160,15 @@ ospec plan artifacts <taskId> --files docs/gdd/core-loop.md,data/weapons.csv --s
 3. **从抢单池原子接单、隔离实现与验证提交**：
    ```bash
    ospec work next --client <antigravity|codex|claude-code|t3-code> --json   # 自动按 P0>P1>P2 抢占非门禁就绪任务并上锁
+   ospec work radar                                                          # 多人/多波次并发开工前检查文件冲突雷达
    ospec work submit <runId> --lease <token> --files src/combat/parry.ts --note "单测、构建与绑定文档同步核查均已通过"
+   ospec work evaluate <taskCodeOrId> [--cross]                              # 生成与评估分权：确定性红线验收 + 可选异构 CLI 独立盲审
+   ospec work handoff <taskCodeOrId> [--out .ospec/handoff.md]               # 一键导出跨客户端/跨成员无缝接力单 (@-handoff)
    ospec work block <runId> --lease <token> --reason "缺少上游美术骨骼命名表" --severity high
    ```
+4. **Worktree 零拷贝依赖共享与审查规则自进化**：
+   - 并发隔离 Worktree 自动将主仓 `node_modules` / `.venv` 零拷贝软链挂载并同步 `.env`（亦可配置 `.ospec/worktree.json` 自定义 `sharedDirs` / `copyFiles` / `setupCommand`），回收时先安全卸载软链再移除临时目录，0 额外磁盘膨胀。
+   - 审查代码 Diff 行级批注打回时，勾选「沉淀为防呆规则」即可将踩坑共识自动追加至 `.ospec/rules.md` 或对应 `.ospec/modules/*.md`，让全体 AI 永久免疫同类错误。
 
 ---
 

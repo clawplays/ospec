@@ -130,6 +130,9 @@ Ospec Task Execution Commands:
                                                               - submit deliverables & verification evidence
   ospec work block <runId> --lease <token> --reason "..." [--severity high|medium|low]
                                                               - report blocker & auto-create project risk
+  ospec work evaluate <taskCodeOrId> [--cross] [--json]       - decoupled independent verification (rules + hygiene + optional cross-model blind review)
+  ospec work handoff <taskCodeOrId> [--out <file.md>] [--json]- generate @-handoff cross-client / cross-member context packet
+  ospec work radar [--json]                                   - check live multi-developer / multi-wave file collision radar
 `;
 }
 function getPlan3HelpText() {
@@ -604,7 +607,7 @@ exports.CLI_COMMANDS = [
     { name: 'init', signature: 'init [dir] [--workbench <url>]', summary: 'Lean Ospec init (.ospec/project.json + rules.md; --legacy for 2.x)', help: getInitHelpText, machineParsedStdout: PROSE },
     { name: 'connect', signature: 'connect [ospec-url]', summary: 'Pair member & connect repo to Ospec Workbench', help: getConnectHelpText, machineParsedStdout: PROSE },
     { name: 'plan', signature: 'plan <stage|task|spec|waves|artifacts>', summary: 'Plan stages, L1-L3 tasks, Spec DAG waves & manual gates', help: getPlan3HelpText, machineParsedStdout: PROSE },
-    { name: 'work', signature: 'work <next|list|claim|packet|submit|block>', summary: 'Auto-claim highest priority task (P0>P1>P2) & lock, or submit/block', help: getWorkHelpText, machineParsedStdout: PROSE },
+    { name: 'work', signature: 'work <next|list|claim|packet|submit|block|evaluate|handoff|radar>', summary: 'Auto-claim highest priority task, submit/block, independent evaluate, @-handoff & collision radar', help: getWorkHelpText, machineParsedStdout: PROSE },
     { name: 'kb', signature: 'kb <list|read|write|search|promote>', summary: 'Manage living project knowledge (.ospec/*.md) & hybrid search', help: getKbHelpText, machineParsedStdout: PROSE },
     { name: 'mcp', signature: 'mcp [--path <dir>]', summary: 'Zero-config auto-reconnecting Stdio MCP proxy for any AI client', help: () => '\nUsage: ospec mcp [--path <dir>]\n  Configure {"command":"ospec","args":["mcp"]} once in Agy/Claude/Codex/Cursor/T3.\n  Auto-discovers workbench URL & port, auto-starts local server, and bridges remote servers.\n', machineParsedStdout: PROSE },
     { name: 'bridge', signature: 'bridge [start|status|stop] [--path <dir>]', summary: 'Personal workstation daemon & folder bridge to remote Ospec Workbench', help: () => '\nUsage:\n  ospec bridge start [--read-only]   Start detached background personal workstation bridge daemon\n  ospec bridge status [--json]       Check personal workstation bridge daemon status\n  ospec bridge stop                  Stop personal workstation bridge daemon\n  ospec bridge [--path <dir>]        Run foreground bridge for a project or host\n', machineParsedStdout: PROSE },
