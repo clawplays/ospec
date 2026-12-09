@@ -230,9 +230,10 @@ class WorkbenchCommand extends BaseCommand {
             gitRemoteUrl,
             defaultBranch,
         });
-        // 4. Write non-secret .ospec/config.json
+        // 4. Write non-secret .ospec/project.json
         const { cfgPath, config } = writeProjectWorkbenchConfig(targetDir, {
             ...bindResult.ospecConfig,
+            industry: bindResult.project?.industry || bindResult.ospecConfig?.industry,
             workbenchUrl,
             localPath: targetDir,
         });
