@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ospec"
+  short_description: "Ospec L1-L3 WBS decomposition & collaboration"
+  default_prompt: "Use $ospec-workbench to check ospec workbench status, connect to local Ospec (http://localhost:3456) if unbound, decompose features into Stages and L1->L2->L3 DAG tasks with explicit acceptance criteria and fileRefs, and execute tasks via atomic claim/submit."

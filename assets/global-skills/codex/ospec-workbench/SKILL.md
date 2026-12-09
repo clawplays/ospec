@@ -1,0 +1,162 @@
+---
+name: ospec-workbench
+description: "Ospec 通用研发协同与任务拆单技能（适配 Antigravity / Codex / Claude Code / Gemini CLI / Cursor / T3 Code）：本机免密钥直连、阶段流水线规划、L1→L2→L3 逐级拆单与 DAG 波次并发编排、开放抢单池与手动门禁、防测试占盘红线。"
+---
+
+# Ospec 研发协同与任务拆单规范（`ospec-workbench`）
+
+> **定位与零配置原则**：Ospec 直接调用本机已安装登录的 AI CLI（Claude Code / Codex / Gemini CLI），**无需填写任何大模型 API Key，也无需手配 Token / 复制 MCP JSON**；本机启动 Ospec 后自动完成本地直连凭据写入（`~/.ospec/credentials.json`）。业务项目仅按需维护 `.ospec/project.json` 与极简 `.ospec/*.md` 活知识库，**禁止拷贝 `for-ai/`、`.skillrc`、`tools/` 或空壳模板**。
+
+---
+
+## 1. 启动、多人跨机配对与关联项目（第一步）
+1. 检查 Ospec 服务与当前目录绑定状态：
+   ```bash
+   ospec server status --json
+   ospec workbench status --json
+   ```
+2. **单机本地开发**：若本机 Ospec 未启动，执行 `ospec server start`（默认 `http://localhost:3456` 常驻守护，自动为本机签发免密钥直连凭据）。
+3. **多人跨电脑协同开发（一行命令实名配对）**：连接团队主机（局域网 IP / Tailscale / 内网域名），自动绑定成员身份并静默写入 `~/.ospec/credentials.json`（无需手填 API Key 或复制 MCP JSON）：
+   ```bash
+   # 开放局域网模式（若成员不存在将自动入册为协作成员）：
+   ospec connect http://<团队主机IP>:3456 --member "<你的姓名或登录账号>" --role "<岗位>"
+   # 团队已开启登录口令鉴权模式：
+   ospec connect http://<团队主机IP>:3456 --member "<你的姓名或登录账号>" --password "<个人密码或团队口令>"
+   ```
+4. 若当前业务目录尚未关联项目，一键建项/绑定（自动写入无密钥的 `.ospec/project.json`）：
+   ```bash
+   ospec connect http://localhost:3456 --name "<项目名>" --industry <game|saas|erp|miniapp>
+   ```
+
+---
+
+## 2. 阶段流水线与 `L1 → L2 → L3` 任务拆单规范（核心必读）
+
+收到需求、策划案或研发目标时，**严禁只建 1~2 条扁平 L1 大任务应付**，也**严禁建出 `0/0` 无任务的空壳阶段**，必须严格执行以下 4 步拆单法：
+
+### 2.1 阶段流水线（Stage Pipeline）设计
+- **先查后建**：先看 `ospec workbench status --json` 返回的 `brief.stages`。若已有匹配阶段（如 `1. 策划与分析`），直接往该阶段填任务，不要重复新建近似阶段导致前序阶段 `0/0` 闲置。
+- **阶段划分标准**：按交付生命周期保持 **2~4 个清晰阶段**，并为每个阶段定义明确的准出门禁（`--gate`）：
+  - 示例（游戏）：`1. 策划与世界观基线` → `2. 核心战斗与数值实现` → `3. 关卡联调与体验验收`
+  - 示例（SaaS/ERP）：`1. 领域建模与接口契约` → `2. 后端服务与前端交互实现` → `3. 回归验证与上线准出`
+
+### 2.2 逐级派单层级（`L1 → L2 → L3`）粒度标准
+| 层级 | 定位 | 建议工期 | 拆单要求 |
+| :--- | :--- | :--- | :--- |
+| **`L1`** | 主模块 / Epic 里程碑 | `2~5d` | 阶段内的核心交付域（如「核心战斗与受苦机制系统」）。复杂模块必须继续向下拆解 L2/L3。 |
+| **`L2`** | 子系统 / 功能子单 | `1~2d` | 挂载在 `L1` 下（`parentKey` / `--parent` / Markdown 2 空格缩进），代表可独立评审的功能块（如「架势条与弹反判定」、「武器与敌人数值配置表」）。 |
+| **`L3`** | **原子可执行坑位（Leaf）** | `0.5~1.5d` | 挂载在 `L2` 下（4 空格缩进），**单 AI 在独立 Git Worktree 一次即可开发+自测提交的最小闭环单元**。**必填**明确验收标准（`description`）与关联业务路径（`fileRefs`）。 |
+
+### 2.3 DAG 前置依赖与并发波次（Wave Engine）编排
+- **真依赖才连线**：仅当任务 B 必须等待任务 A 的接口协议、数据 Schema 或核心基类落盘时，才设置前置依赖（`dependsOnKeys` / `--depends` / `[dep:1]`）。
+- **最大化同波次并发**：修改不同文件/目录的同层 `L2` / `L3` 任务（如不同子系统、独立数值表、独立 UI 组件）**不要串成单链**，保持无依赖并列，使 Ospec 波次引擎将其编排入同一 **Wave**，供多 AI Worktree 并发执行并自动计算关键路径（CPM）。
+- 拆单完成后可随时运行 `ospec plan waves` 检查并发波次与关键路径是否合理。
+
+### 2.4 开放抢单池（未指派）vs 手动门禁（`--manual-gate`）
+- **默认进入开放抢单池**：新建任务默认不指定执行人（`assigneeActorId: null`），自动进入**抢单池（未指派）**，支持工作台一键波次派发或多 AI 客户端通过 `ospec work next` 按优先级（`P0 > P1 > P2`）原子抢单锁单。
+- **手动门禁（`--manual-gate`）触发红线**：仅在**核心玩法/架构定稿、核心数值平衡拍板、计费/安全权限边界、生产发布准出**等必须人类最终签字节点开启 `--manual-gate`（`[手动门禁]`）；常规代码实现与单测任务不要加手动门禁，避免流水线频繁卡住。
+
+---
+
+## 3. 三种标准建单与拆单实操姿势
+
+### 姿势 A：结构化 Spec Markdown 一键编译拆单（最推荐整块需求拆解）
+编写或基于项目文档用 `0 / 2 / 4 空格列表缩进` 表达 `L1 / L2 / L3`，支持标签 `[P0|P1|P2]`、`[1.5d]`、`[dep:序号]`、`[手动门禁]` 与反引号 `` `文件路径` ``：
+```markdown
+## 1. 策划与分析
+- 核心战斗与受苦机制总案 [P0] [1.5d] [手动门禁] `docs/gdd/combat-core.md`
+  - 角色受击硬直、体力与架势条规则定义 [P0] [1d] `docs/gdd/posture-rules.md`
+  - 武器与敌人基础数值平衡表 [P1] [1d] [dep:1] `data/weapons.csv` `data/enemies.csv`
+
+## 2. 核心战斗代码实现
+- 战斗状态机与帧判定模块 [P0] [3d] [dep:1]
+  - 架势条与完美弹反判定子系统 [P0] [1.5d] [dep:2]
+    - 实现架势槽衰减与破防处决状态转换并补齐单测 [P0] [1d] `src/combat/posture.ts` `tests/posture.test.ts`
+  - 武器伤害结算加载器 [P1] [1.5d] [dep:3]
+    - 解析 CSV 数值表并校验暴击/削韧公式 [P1] [1d] `src/combat/damage-loader.ts`
+```
+执行预览与一键编译落盘：
+```bash
+ospec plan spec docs/spec.md --preview          # 预览识别出的阶段、L1-L3 层级、波次与关键路径
+ospec plan spec docs/spec.md                    # 一键在 Ospec 创建阶段、L1-L3 任务树、DAG 依赖与手动门禁
+ospec plan waves                                # 查看生成的拓扑并发波次 (Wave 1..N) 与 CPM 关键路径
+```
+
+### 姿势 B：`key` / `parentKey` / `dependsOnKeys` 单次 JSON 原子建树（适合 AI 程序化拆单或 MCP `task_create_plan`）
+无需分多次请求换取父任务 ID，在单个 JSON 文件或单次 MCP `task_create_plan` 调用中直接用符号键一次性建成完整 L1→L2→L3 树与 DAG 依赖：
+```json
+{
+  "tasks": [
+    {
+      "key": "epic-combat",
+      "stageId": "<stageId>",
+      "title": "核心战斗系统研发",
+      "priority": "P0",
+      "estimatedDays": 3
+    },
+    {
+      "key": "sub-parry",
+      "parentKey": "epic-combat",
+      "stageId": "<stageId>",
+      "title": "弹反与架势条判定模块",
+      "priority": "P0",
+      "estimatedDays": 1.5
+    },
+    {
+      "key": "leaf-parry-impl",
+      "parentKey": "sub-parry",
+      "stageId": "<stageId>",
+      "title": "实现弹反帧窗口判定与破防状态单测",
+      "description": "验收标准：1. 支持可配置弹反帧窗口；2. 架势满值触发破防；3. pnpm test 全部通过。",
+      "priority": "P0",
+      "estimatedDays": 1,
+      "fileRefs": ["src/combat/parry.ts", "tests/parry.test.ts"]
+    },
+    {
+      "key": "gate-balance",
+      "parentKey": "epic-combat",
+      "stageId": "<stageId>",
+      "title": "Boss 战受苦曲线与数值定稿评审",
+      "priority": "P0",
+      "estimatedDays": 0.5,
+      "isHumanGate": true,
+      "dependsOnKeys": ["leaf-parry-impl"],
+      "fileRefs": ["data/boss-balance.xlsx"]
+    }
+  ]
+}
+```
+```bash
+ospec plan task --json-file .ospec/plan-tree.json --json
+```
+
+### 姿势 C：命令行单条敏捷建阶段 / 补子单 / 回写产物
+```bash
+ospec plan stage --name "1. 策划与分析" --gate "核心玩法定稿门禁" --status active --json
+ospec plan task --stage <stageId> --parent <parentTaskId> --title "补充精英怪巡逻 AI 子单" --priority P1 --days 1 --depends <depTaskId> --files src/ai/patrol.ts --desc "完成状态切换与单测" --json
+ospec plan artifacts <taskId> --files docs/gdd/core-loop.md,data/weapons.csv --status in_review --summary "已完成策划案与武器数值表"
+```
+
+---
+
+## 4. 极简活知识库与原子抢单执行闭环
+
+1. **按需维护项目活知识库（`.ospec/*.md`，不建空模板）**：
+   - `.ospec/rules.md`（项目专属红线）、`.ospec/architecture.md`（模块边界）、`.ospec/api.md`（协议契约）、`.ospec/decisions.md`（门禁拍板日志）。
+   ```bash
+   ospec kb list
+   ospec kb search --q "<关键词>"     # 混合检索本地 .ospec/*.md 与 Ospec 共享知识库
+   ospec kb write architecture --content "# 核心架构\n..."
+   ```
+2. **从抢单池原子接单、隔离实现与验证提交**：
+   ```bash
+   ospec work next --client <antigravity|codex|claude-code|t3-code> --json   # 自动按 P0>P1>P2 抢占依赖已满足的待办单并上锁
+   ospec work submit <runId> --lease <token> --files src/combat/parry.ts --note "单测与类型检查全部通过"
+   ospec work block <runId> --lease <token> --reason "缺少上游美术骨骼命名表" --severity high
+   ```
+
+---
+
+## 5. 仓库洁净度红线（防测试占盘）
+- Playwright / E2E 强制 `--trace retain-on-failure --video retain-on-failure`；UI 截图压缩为 `webp`。
+- 严禁提交 `playwright-report/**`、`test-results/**`、`coverage/**`、`*.webm`、`*.trace.zip`、`tmp_*`、`debug_*` 或任何 `> 500KB` 未授权二进制产物；合并结算后及时回收临时 Git Worktree（`git worktree remove --force <path> && git worktree prune`）。

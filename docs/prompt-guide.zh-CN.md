@@ -1,104 +1,60 @@
-# 提示词文档
+# 提示词指南
 
-## 原则
+给 AI 助手发送 Ospec 指令时只需表达业务意图，已安装的 `ospec-workbench` / `ospec` 技能会自动展开拆单层级、波次依赖与验证闭环规则。
 
-给 OSpec 的提示词应该尽量短，只表达清楚意图，不需要把内部检查清单整段写进去。
+---
 
-OSpec 应该在内部自动展开检查、初始化、知识层维护和 change 流程这些规则。
+## 一、Ospec 协同工作台常用提示词
 
-## 推荐提示词
-
-日常使用 OSpec，可以直接理解为 3 类操作：
-
-1. 初始化项目
-2. 为文档更新、需求开发或 Bug 修复创建并推进一个 change
-3. 在需求验收通过后归档这个 change
-
-### 1. 初始化项目
-
-推荐提示词：
+### 1. 连接工作台并将需求拆解为 `L1 → L2 → L3` 任务树与并发波次
 
 ```text
-使用 OSpec 初始化这个项目。
+连接本机 Ospec 工作台，把当前需求按阶段流水线拆解为 L1 -> L2 -> L3 三级任务树，配置真实前置依赖与关键手动门禁，并输出并发执行波次。
 ```
 
-Claude / Codex Skill 方式：
+AI 会自动执行：
+1. 检查 `ospec server status` 与 `ospec workbench status`（未绑定则执行 `ospec connect`）；
+2. 生成结构化 Spec Markdown 或符号键 JSON，划分 2~5 个清晰阶段，`L3` 叶节点细化到单 Git Worktree 一次可开发并自测通过的粒度，附带关联路径 `fileRefs`；
+3. 调用 `ospec plan spec` 原子入库并运行 `ospec plan waves` 校验并发波次与关键路径。
+
+### 2. 自动抢单并在独立分支完成开发与提交验收
+
+```text
+从 Ospec 抢单池认领下一个最高优先级的待办任务，读取 TaskPacket 规范与前置上下文，完成代码实现与测试验证后提交回写。
+```
+
+AI 会自动执行：`ospec work next` → `ospec work packet` → `ospec kb locate` → 编码与运行测试命令 → `ospec work submit`（携带变更文件清单与测试退出码证据）。
+
+### 3. 沉淀踩坑经验至团队知识库
+
+```text
+将刚才排查出的架构经验整理成一条 Ospec 知识提案提交审核。
+```
+
+---
+
+## 二、单仓规范工作流提示词（`init / change / goal`）
+
+### 1. 初始化仓库规范层
 
 ```text
 使用 /ospec 初始化这个项目。
 ```
 
-等价命令行：
-
-```bash
-ospec init .
-ospec init . --summary "运营后台"
-ospec init . --summary "运营后台" --tech-stack node,react,postgres
-ospec init . --architecture "单体 Web 应用 + API + 统一鉴权" --document-language zh-CN
-```
-
-这里的含义是：
-
-- `ospec init` 会把仓库直接带到 `change-ready`
-- 如果当前是 AI 协作流程且缺少上下文，可以只追问一次项目概况或技术栈
-- 如果用户不补充，也继续初始化，并生成待补充的默认文档
-
-### 2. 创建并推进一个 Change
-
-推荐提示词：
-
-```text
-使用 OSpec 为这个需求创建并推进一个 change。
-```
-
-Claude / Codex Skill 方式：
+### 2. 推进日常轻量需求或缺陷修复
 
 ```text
 使用 /ospec-change 为这个需求创建并推进一个 change。
 ```
 
-等价命令行：
-
-```bash
-ospec new docs-homepage-refresh .
-ospec new fix-login-timeout .
-ospec new update-billing-copy .
-```
-
-### 3. 验收通过后归档
-
-推荐提示词：
+### 3. 推进跨模块复杂目标（含独立规划审查与并行子代理）
 
 ```text
-使用 OSpec 归档这个已验收通过的 change。
+使用 /ospec-goal 为这个需求创建并推进一个完整 goal，直到测试通过并准备好归档。
 ```
 
-Claude / Codex Skill 方式：
+### 4. 验收通过后归档
 
 ```text
 使用 /ospec 归档这个已验收通过的 change。
 ```
-
-等价命令行：
-
-```bash
-ospec verify changes/active/<change-name>
-ospec finalize changes/active/<change-name>
-```
-
-这里的含义是：
-
-- 先完成你项目自己的部署、测试、QA 或验收流程
-- 再使用 `ospec verify` 检查当前 change 是否满足归档条件
-- 最后使用 `ospec finalize` 重建索引并归档这个已验收通过的 change
-
-## 边界说明
-
-通常不需要在每次提示里重复这些内容：
-
-- 初始化文件清单
-- 协议壳校验步骤
-- 每次都重复强调“不要默认生成 Web 模板”
-- 反复强调“不要默认启动队列”
-
-这些应该由 OSpec CLI 和已安装 skills 作为默认规则来保证。

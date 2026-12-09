@@ -1,98 +1,64 @@
 # Skills Installation
 
-If you primarily use OSpec through AI, prefer `/ospec-change` for small routine work and `/ospec-goal` for complex full-workflow work. Use the explicit skill commands on this page only when you need direct install, sync, or troubleshooting.
+Ospec ships 4 managed skills across major AI coding harnesses:
 
-Recommended prompts:
+- **`ospec-workbench`** *(default collaboration skill)*: Local zero-API-key Workbench connection, stage pipeline planning, `L1 → L2 → L3` WBS task decomposition, Spec-to-DAG wave compilation, atomic task claiming, and repository hygiene rules.
+- **`ospec`**: Repository protocol router, project initialization, knowledge locating, and archive gates.
+- **`ospec-change`**: Everyday lightweight single-change workflow (`proposal -> tasks -> implement -> verify -> review`).
+- **`ospec-goal`**: Controller-backed multi-task Goal workflow with independent planning/task/final reviews.
 
-```text
-/ospec initialize this project.
-/ospec refresh or repair the project knowledge layer for this directory. Do not create a change yet.
-/ospec-change create and advance a small change for this requirement.
-/ospec-goal create and advance a full goal for this requirement.
-```
+---
 
-Managed skills:
+## One-Command All-Harness Install (Recommended)
 
-- `ospec`
-- `ospec-change`
-- `ospec-goal`
-
-These two skills are synced automatically by:
-
-- `npm install -g .`
-- `ospec init [path]`
-- `ospec update [path]`
-
-`ospec init` and `ospec update` always sync Codex. They also sync Claude Code when `CLAUDE_HOME` or an existing `~/.claude` home is present.
-
-For existing projects, `ospec update [path]` also repairs older OSpec footprints before refreshing managed assets.
-
-## Codex
-
-Check one managed skill:
+Install `ospec-workbench` across Codex, Claude Code, Antigravity (`~/.gemini`), and Cursor at once:
 
 ```bash
-ospec skill status ospec
-ospec skill status ospec-change
-ospec skill status ospec-goal
+ospec skill install --all
 ```
 
-Install or sync one managed skill explicitly:
+Check installation status across all harnesses:
 
 ```bash
+ospec skill status --all
+```
+
+You can also click **"Sync Global Skills"** inside the Web Workbench under **Connection & Settings → Local AI Engines**.
+
+---
+
+## Per-Harness Commands
+
+### 1. Codex (`~/.codex/skills/`)
+
+```bash
+ospec skill install-codex ospec-workbench
 ospec skill install ospec
 ospec skill install ospec-change
 ospec skill install ospec-goal
+ospec skill status ospec-workbench
 ```
 
-Default location:
-
-```text
-~/.codex/skills/
-```
-
-Install another skill explicitly:
+### 2. Claude Code (`~/.claude/skills/`)
 
 ```bash
-ospec skill install ospec-init
-```
-
-## Claude Code
-
-Check one managed skill:
-
-```bash
-ospec skill status-claude ospec
-ospec skill status-claude ospec-change
-ospec skill status-claude ospec-goal
-```
-
-Install or sync one managed skill explicitly:
-
-```bash
+ospec skill install-claude ospec-workbench
 ospec skill install-claude ospec
 ospec skill install-claude ospec-change
 ospec skill install-claude ospec-goal
+ospec skill status-claude ospec-workbench
 ```
 
-Default location:
-
-```text
-~/.claude/skills/
-```
-
-Install another skill explicitly:
+### 3. Antigravity / Gemini CLI (`~/.gemini/config/skills/`)
 
 ```bash
-ospec skill install-claude ospec-init
+ospec skill install-agy ospec-workbench
+ospec skill status-agy ospec-workbench
 ```
 
-## Prompt Naming
+### 4. Cursor (`~/.cursor/skills/`)
 
-Prefer `/ospec` in new prompts.
-
-Use `/ospec-change` when the user intent is specifically "create or advance a change".
-
-Use `/ospec-change` when the user intent is a small or routine change. Use `/ospec-goal` when the work needs design docs, implementation planning, task graphs, workers, reviews, or evidence gates.
-
-Use `/ospec-cli` only when older automation or habits still reference the legacy name.
+```bash
+ospec skill install-cursor ospec-workbench
+ospec skill status-cursor ospec-workbench
+```

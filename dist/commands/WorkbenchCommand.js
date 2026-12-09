@@ -1,0 +1,793 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.WorkbenchCommand = void 0;
+exports.getWorkbenchHelpText = getWorkbenchHelpText;
+exports.getConnectHelpText = getConnectHelpText;
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const readline = require("readline");
+const { BaseCommand } = require("./BaseCommand");
+const { FeatureLocator } = require("../services/FeatureLocator");
+const {
+    detectGitBranch,
+    detectGitRemoteUrl,
+    normalizeWorkbenchUrl,
+    resolveWorkbenchAuth,
+    saveWorkbenchCredential,
+    writeProjectWorkbenchConfig,
+} = require("../workbench/config");
+const { WorkbenchClient } = require("../workbench/client");
+
+function getConnectHelpText() {
+    return `
+Ospec Connect:
+  ospec connect [ospec-url] [options]
+    Handshake with Ospec (defaults to http://localhost:3456), bind or auto-create
+    the current project, and write non-secret .ospec/project.json.
+
+Options:
+  --member <name-or-id>    Pair as team member (auto-provisions local credential, zero JSON setup)
+  --password <pass>        Member or team password (when team login protection is enabled)
+  --name <project-name>    Project name (defaults to directory basename)
+  --industry <type>        game | saas | erp | miniapp (default: saas)
+  --priority <level>       P0 | P1 | P2 (default: P1)
+  --summary <text>         Project goal summary
+  --path <dir>             Target repository directory (default: cwd)
+  --json                   Output machine-readable JSON
+`;
+}
+
+function getWorkbenchHelpText() {
+    return `
+Ospec Planning & Collaboration Commands:
+  ospec connect [url] [--name <name>] [--industry game|saas|erp|miniapp]
+                                                   - connect & bind/create project on Ospec
+  ospec workbench status [--path <dir>] [--json]   - show Ospec binding, stages & live project brief
+  ospec plan stage --name <name> [--gate <title>] [--status active|pending] [--json]
+                                                   - create a stage in the bound Ospec project
+  ospec plan spec <spec.md> [--preview] [--stage <id>] [--auto-chain] [--assign-defaults] [--json]
+                                                   - compile Spec/PRD Markdown into Stages + L1->L2->L3 DAG tasks
+  ospec plan task --stage <id> --title <title> [--desc <text>] [--level 1|2|3] [--parent <taskId>]
+                  [--depends <id1,id2>] [--days <n>] [--priority P0|P1|P2] [--manual-gate]
+                  [--files a.md,b.csv] [--json-file tree.json] [--spec-file spec.md] [--json]
+                                                   - create single task or atomic L1->L2->L3 tree (key/parentKey/dependsOnKeys)
+  ospec plan waves [--json]                        - inspect topological concurrent Waves & Critical Path (CPM)
+  ospec plan artifacts <taskId> --files a.md,b.csv [--status in_progress|in_review|done] [--summary "..."]
+                                                   - attach real repo fileRefs & update task progress
+  ospec work next [--client <type>] [--json]       - auto-claim & lock highest-priority (P0>P1>P2) unlocked task
+  ospec work list [--claimable] [--status <status>] [--json]
+                                                   - list tasks for the bound project
+  ospec work claim <taskId> [--client <type>] [--json]
+                                                   - atomically claim task lease
+  ospec work packet <taskId> [--json]              - fetch self-contained TaskPacket
+  ospec work submit <runId> --lease <token> [--pr <url>] [--files a.md,b.csv] [--note "..."] [--json]
+                                                   - submit deliverables & verification evidence
+  ospec work block <runId> --lease <token> --reason "..." [--severity high|medium|low] [--json]
+                                                   - report blocker & auto-create project risk
+  ospec kb search --q <query> [--json]             - hybrid knowledge locate (local .ospec + Ospec shared KB)
+`;
+}
+
+function parseFlags(args) {
+    const positionals = [];
+    const flags = {};
+    for (let i = 0; i < args.length; i += 1) {
+        const arg = args[i];
+        if (!arg.startsWith("--")) {
+            positionals.push(arg);
+            continue;
+        }
+        const eqIdx = arg.indexOf("=");
+        if (eqIdx > 2) {
+            const key = arg.slice(2, eqIdx);
+            flags[key] = arg.slice(eqIdx + 1);
+            continue;
+        }
+        const key = arg.slice(2);
+        const next = args[i + 1];
+        if (next !== undefined && !next.startsWith("--")) {
+            flags[key] = next;
+            i += 1;
+        } else {
+            flags[key] = true;
+        }
+    }
+    return { positionals, flags };
+}
+
+function parseCsvList(raw) {
+    if (!raw || typeof raw !== "string") return [];
+    return raw
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
+}
+
+function promptLine(question) {
+    return new Promise((resolve) => {
+        const rl = readline.createInterface({
+            input: process.stdin,
+            output: process.stdout,
+        });
+        rl.question(question, (answer) => {
+            rl.close();
+            resolve(answer.trim());
+        });
+    });
+}
+
+class WorkbenchCommand extends BaseCommand {
+    async connect(args = []) {
+        const { positionals, flags } = parseFlags(args);
+        const asJson = Boolean(flags.json);
+        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const existingAuth = resolveWorkbenchAuth(targetDir, {
+            workbenchUrl: positionals[0] || (typeof flags.url === "string" ? flags.url : undefined),
+            token: typeof flags.token === "string" ? flags.token : undefined,
+        });
+
+        let workbenchUrl = existingAuth.workbenchUrl;
+        if (!workbenchUrl) {
+            workbenchUrl = "http://localhost:3456";
+        }
+
+        let token = existingAuth.token;
+        let client = new WorkbenchClient(workbenchUrl, token);
+
+        // 1. Handshake manifest
+        const manifest = await client.getManifest();
+
+        // 1b. One-command team member pairing when --member is provided (or remote team URL lacks a token)
+        const isLocalTarget = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(workbenchUrl);
+        const requestedMember =
+            typeof flags.member === "string" && flags.member.trim()
+                ? flags.member.trim()
+                : !token && !isLocalTarget
+                    ? (os.userInfo().username || "team-member")
+                    : "";
+        let pairedMember = null;
+        if (requestedMember) {
+            let password = typeof flags.password === "string" ? flags.password : undefined;
+            try {
+                const paired = await client.pairMember({
+                    member: requestedMember,
+                    password,
+                    machineName: os.hostname(),
+                    role: typeof flags.role === "string" ? flags.role : undefined,
+                    department: typeof flags.dept === "string" ? flags.dept : undefined,
+                });
+                token = paired.token;
+                pairedMember = paired.actor;
+                client = new WorkbenchClient(workbenchUrl, token);
+            } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                if (msg.includes("AUTH_PASSWORD_REQUIRED") && process.stdin.isTTY && !asJson && !password) {
+                    const inputPwd = await promptLine(`请输入成员「${requestedMember}」或团队登录口令: `);
+                    const paired = await client.pairMember({
+                        member: requestedMember,
+                        password: inputPwd,
+                        machineName: os.hostname(),
+                    });
+                    token = paired.token;
+                    pairedMember = paired.actor;
+                    client = new WorkbenchClient(workbenchUrl, token);
+                } else {
+                    throw err;
+                }
+            }
+        }
+
+        // 2. Save default workbench URL & auto-paired member credential into ~/.ospec/credentials.json
+        const { credPath } = saveWorkbenchCredential(workbenchUrl, token);
+
+        // 3. Bind or auto-create project
+        const projectName =
+            (typeof flags.name === "string" && flags.name.trim()) ||
+            (existingAuth.projectConfig && existingAuth.projectConfig.projectName) ||
+            path.basename(targetDir);
+        const gitRemoteUrl = detectGitRemoteUrl(targetDir);
+        const defaultBranch = detectGitBranch(targetDir);
+
+        const bindResult = await client.bindOrCreateProject({
+            name: projectName,
+            industry: typeof flags.industry === "string" ? flags.industry : undefined,
+            priority: typeof flags.priority === "string" ? flags.priority : undefined,
+            goalSummary: typeof flags.summary === "string" ? flags.summary : undefined,
+            localPath: targetDir,
+            gitRemoteUrl,
+            defaultBranch,
+        });
+
+        // 4. Write non-secret .ospec/config.json
+        const { cfgPath, config } = writeProjectWorkbenchConfig(targetDir, {
+            ...bindResult.ospecConfig,
+            workbenchUrl,
+            localPath: targetDir,
+        });
+
+        const payload = {
+            connected: true,
+            workbenchName: manifest.workbenchName,
+            protocolVersion: manifest.protocolVersion,
+            created: bindResult.created,
+            matchedBy: bindResult.matchedBy,
+            project: bindResult.project,
+            configPath: cfgPath,
+            credentialsPath: credPath,
+            ospecConfig: config,
+        };
+
+        if (asJson) {
+            console.log(JSON.stringify(payload, null, 2));
+            return payload;
+        }
+
+        this.success(
+            bindResult.created
+                ? `已连接工作台并自动新建项目「${bindResult.project.name}」(${bindResult.project.code})`
+                : `已连接工作台并绑定已有项目「${bindResult.project.name}」(${bindResult.project.code}, matchedBy=${bindResult.matchedBy})`,
+        );
+        this.info(`  Ospec: ${manifest.workbenchName} (${workbenchUrl})`);
+        if (pairedMember) {
+            this.info(`  已配对成员: ${pairedMember.name} (${pairedMember.role} · ${pairedMember.accessRole})`);
+        }
+        this.info(`  项目 ID: ${bindResult.project.id}`);
+        this.info(`  本地配置: ${cfgPath}（无密钥，可安全纳入版本管理）`);
+        this.info(`  凭据存储: ${credPath}`);
+        return payload;
+    }
+
+    requireBoundContext(targetDir, flags) {
+        const auth = resolveWorkbenchAuth(targetDir, {
+            workbenchUrl: typeof flags.url === "string" ? flags.url : undefined,
+            token: typeof flags.token === "string" ? flags.token : undefined,
+            projectId: typeof flags.project === "string" ? flags.project : undefined,
+        });
+        if (!auth.workbenchUrl || !auth.projectId) {
+            throw new Error(
+                '当前目录尚未绑定 Ospec 项目，请先运行: ospec connect http://localhost:3456',
+            );
+        }
+        return {
+            ...auth,
+            client: new WorkbenchClient(auth.workbenchUrl, auth.token),
+        };
+    }
+
+    async execute(action = "status", ...rest) {
+        if (!action || action === "help" || action === "--help" || action === "-h") {
+            console.log(getWorkbenchHelpText());
+            return;
+        }
+        if (action === "connect") {
+            return this.connect(rest);
+        }
+        if (action === "status") {
+            return this.handleStatus(rest);
+        }
+        if (action === "stage") {
+            return this.handleStage(rest);
+        }
+        if (action === "task") {
+            return this.handleTask(rest);
+        }
+        if (action === "spec") {
+            return this.handleSpec(rest);
+        }
+        if (action === "waves") {
+            return this.handleWaves(rest);
+        }
+        if (action === "kb") {
+            return this.handleKb(rest);
+        }
+        throw new Error(`Unknown workbench action: ${action}. Run "ospec workbench --help".`);
+    }
+
+    async handleStatus(args) {
+        const { flags } = parseFlags(args);
+        const asJson = Boolean(flags.json);
+        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const auth = resolveWorkbenchAuth(targetDir);
+
+        if (!auth.workbenchUrl || !auth.projectId) {
+            const res = {
+                bound: false,
+                workbenchUrl: auth.workbenchUrl || null,
+                projectId: null,
+            };
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return;
+            }
+            this.info("Ospec: 未绑定当前项目目录");
+            this.info('运行 "ospec connect http://localhost:3456" 即可关联或自动建项。');
+            return;
+        }
+
+        const client = new WorkbenchClient(auth.workbenchUrl, auth.token);
+        let reachable = false;
+        let manifest = null;
+        let brief = null;
+        let error = null;
+        try {
+            manifest = await client.getManifest();
+            brief = await client.getProjectBrief(auth.projectId);
+            reachable = true;
+        } catch (err) {
+            error = err instanceof Error ? err.message : String(err);
+        }
+
+        const payload = {
+            bound: true,
+            reachable,
+            workbenchUrl: auth.workbenchUrl,
+            projectId: auth.projectId,
+            projectConfig: auth.projectConfig,
+            manifest,
+            brief,
+            error,
+        };
+        if (asJson) {
+            console.log(JSON.stringify(payload, null, 2));
+            return;
+        }
+        this.info("\nOspec Project Status");
+        this.info("====================");
+        this.info(`Ospec URL: ${auth.workbenchUrl} (${reachable ? "online" : "offline"})`);
+        this.info(
+            `Project:   ${auth.projectConfig?.projectName || "-"} (${auth.projectId})`,
+        );
+        this.info(`LocalPath: ${auth.projectConfig?.localPath || targetDir}`);
+        if (brief && brief.project) {
+            this.info(`Progress:  ${Math.round(brief.project.progressPercent || 0)}% (${brief.stages?.length || 0} stages)`);
+        }
+        if (error) {
+            this.warn(`Warning:   ${error}`);
+        }
+    }
+
+    async handleStage(args) {
+        const sub = args[0];
+        if (sub !== "create") {
+            throw new Error('Usage: ospec workbench stage create --name <name> [--gate <title>] [--status active|pending]');
+        }
+        const { flags } = parseFlags(args.slice(1));
+        const asJson = Boolean(flags.json);
+        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const { client, projectId } = this.requireBoundContext(targetDir, flags);
+
+        const name = typeof flags.name === "string" ? flags.name.trim() : "";
+        if (!name) {
+            throw new Error("stage create requires --name <stage-name>");
+        }
+        const created = await client.createStage(projectId, {
+            name,
+            gateTitle: typeof flags.gate === "string" ? flags.gate : undefined,
+            status: typeof flags.status === "string" ? flags.status : undefined,
+        });
+
+        if (asJson) {
+            console.log(JSON.stringify(created, null, 2));
+            return;
+        }
+        this.success(`已创建阶段「${created.name}」(${created.id}, seq=${created.seq})`);
+    }
+
+    async handleTask(args) {
+        const sub = args[0];
+        const { positionals, flags } = parseFlags(args.slice(1));
+        const asJson = Boolean(flags.json);
+        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const { client, projectId } = this.requireBoundContext(targetDir, flags);
+
+        if (sub === "list") {
+            const res = await client.listTasks({
+                projectId,
+                claimableOnly: Boolean(flags.claimable),
+                status: typeof flags.status === "string" ? flags.status : undefined,
+            });
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return;
+            }
+            const tasks = res.tasks || [];
+            this.info(`项目任务共 ${tasks.length} 条:`);
+            for (const t of tasks) {
+                const tag = t.isHumanGate ? " [手动门禁]" : "";
+                this.info(`  - [${t.status}] ${t.code} (${t.id}) ${t.title}${tag}`);
+            }
+            return;
+        }
+
+        if (sub === "plan") {
+            let payload;
+            if (typeof flags["spec-file"] === "string") {
+                const md = fs.readFileSync(path.resolve(flags["spec-file"]), "utf8");
+                payload = {
+                    specMarkdown: md,
+                    stageId: typeof flags.stage === "string" ? flags.stage : undefined,
+                    autoChainSequentialL1: Boolean(flags["auto-chain"]),
+                    assignDefaultActors: Boolean(flags["assign-defaults"]),
+                };
+            } else if (typeof flags["json-file"] === "string") {
+                const raw = fs.readFileSync(path.resolve(flags["json-file"]), "utf8");
+                const parsed = JSON.parse(raw);
+                payload = Array.isArray(parsed) ? { tasks: parsed } : parsed;
+            } else {
+                const stageId = typeof flags.stage === "string" ? flags.stage : "";
+                const title = typeof flags.title === "string" ? flags.title : "";
+                if (!stageId || !title) {
+                    throw new Error(
+                        "task plan requires --stage <stageId> --title <title> (or --json-file <tree.json> / --spec-file <spec.md>)",
+                    );
+                }
+                const parsedLevel = flags.level ? Number(flags.level) : undefined;
+                const parsedDays = flags.days ? Number(flags.days) : undefined;
+                payload = {
+                    tasks: [
+                        {
+                            key: typeof flags.key === "string" ? flags.key : undefined,
+                            stageId,
+                            parentTaskId: typeof flags.parent === "string" ? flags.parent : null,
+                            parentKey: typeof flags["parent-key"] === "string" ? flags["parent-key"] : null,
+                            title,
+                            description: typeof flags.desc === "string" ? flags.desc : undefined,
+                            level: parsedLevel && [1, 2, 3].includes(parsedLevel) ? parsedLevel : undefined,
+                            estimatedDays: parsedDays && parsedDays > 0 ? parsedDays : undefined,
+                            priority: typeof flags.priority === "string" ? flags.priority : undefined,
+                            isHumanGate: Boolean(flags["manual-gate"]),
+                            dependsOnTaskIds: parseCsvList(flags.depends),
+                            dependsOnKeys: parseCsvList(flags["depends-keys"]),
+                            fileRefs: parseCsvList(flags.files),
+                            status: typeof flags.status === "string" ? flags.status : undefined,
+                        },
+                    ],
+                };
+            }
+            const res = await client.planTasks(projectId, payload);
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return res;
+            }
+            this.success(`已向 Ospec 创建 ${res.createdCount} 条任务:`);
+            for (const t of res.tasks || []) {
+                const indent = "  ".repeat(Math.max(0, (t.level || 1) - 1));
+                const gateTag = t.isHumanGate ? " [手动门禁]" : "";
+                this.info(`  ${indent}- [L${t.level || 1}·${t.priority || "P1"}] ${t.code} (${t.id}) ${t.title}${gateTag}`);
+            }
+            return res;
+        }
+
+        if (sub === "artifacts") {
+            const taskId = positionals[0] || (typeof flags.task === "string" ? flags.task : "");
+            if (!taskId) {
+                throw new Error("task artifacts requires <taskId>");
+            }
+            const fileRefs = parseCsvList(flags.files);
+            const res = await client.updateTaskArtifacts(taskId, {
+                fileRefs,
+                summary: typeof flags.summary === "string" ? flags.summary : undefined,
+                status: typeof flags.status === "string" ? flags.status : undefined,
+                deliverableUrl: typeof flags.url === "string" ? flags.url : undefined,
+            });
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return;
+            }
+            this.success(`已更新任务 ${res.taskId} 产物 (${res.fileRefs.length} 个文件，状态: ${res.status})`);
+            return;
+        }
+
+        if (sub === "claim") {
+            const taskId = positionals[0];
+            if (!taskId) throw new Error("task claim requires <taskId>");
+            const res = await client.claimTask(taskId, {
+                clientType: typeof flags.client === "string" ? flags.client : "ospec-cli",
+                branchName: detectGitBranch(targetDir),
+                worktreePath: targetDir,
+            });
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return;
+            }
+            this.success(`已领取任务 ${taskId}: runId=${res.run.id}, leaseToken=${res.run.leaseToken}`);
+            return;
+        }
+
+        if (sub === "next") {
+            const res = await client.claimNextTask({
+                projectId: typeof flags.project === "string" ? flags.project : projectId,
+                stageId: typeof flags.stage === "string" ? flags.stage : undefined,
+                clientType: typeof flags.client === "string" ? flags.client : "ospec-cli",
+                branchName: detectGitBranch(targetDir),
+                worktreePath: targetDir,
+            });
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return;
+            }
+            if (!res.claimed) {
+                this.info(res.message || "当前任务池没有可领取的待办任务");
+                return;
+            }
+            this.success(res.message);
+            this.info(`  runId:      ${res.run.id}`);
+            this.info(`  leaseToken: ${res.run.leaseToken}`);
+            return;
+        }
+
+        if (sub === "packet") {
+            const taskId = positionals[0];
+            if (!taskId) throw new Error("task packet requires <taskId>");
+            const res = await client.getTaskPacket(taskId);
+            console.log(JSON.stringify(res, null, 2));
+            return;
+        }
+
+        if (sub === "submit") {
+            const runId = positionals[0];
+            const leaseToken = typeof flags.lease === "string" ? flags.lease : "";
+            if (!runId || !leaseToken) {
+                throw new Error("task submit requires <runId> --lease <leaseToken>");
+            }
+            const fileRefs = parseCsvList(flags.files);
+            const res = await client.submitRun(runId, {
+                leaseToken,
+                prUrl: typeof flags.pr === "string" ? flags.pr : undefined,
+                deliverableUrl: typeof flags.url === "string" ? flags.url : undefined,
+                changedFiles: fileRefs,
+                fileRefs,
+                progressNote: typeof flags.note === "string" ? flags.note : undefined,
+            });
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return;
+            }
+            this.success(`已提交任务执行 ${runId}，当前任务状态: ${res.taskStatus}`);
+            return;
+        }
+
+        if (sub === "blocker") {
+            const runId = positionals[0];
+            const leaseToken = typeof flags.lease === "string" ? flags.lease : "";
+            const reason = typeof flags.reason === "string" ? flags.reason : "";
+            if (!runId || !leaseToken || !reason) {
+                throw new Error('task blocker requires <runId> --lease <leaseToken> --reason "..."');
+            }
+            const res = await client.reportBlocker(runId, {
+                leaseToken,
+                reason,
+                severity: typeof flags.severity === "string" ? flags.severity : "high",
+            });
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return;
+            }
+            this.warn(`已上报阻塞并生成风险 ${res.risk?.id || ""}: ${reason}`);
+            return;
+        }
+
+        throw new Error(`Unknown workbench task action: ${sub || "(empty)"}`);
+    }
+
+    async handleSpec(args) {
+        const firstIsSub = args[0] === "parse" || args[0] === "apply";
+        const mode = args[0] === "parse" ? "parse" : "apply";
+        const { positionals, flags } = parseFlags(firstIsSub ? args.slice(1) : args);
+        const asJson = Boolean(flags.json);
+        const isPreview = mode === "parse" || Boolean(flags.preview) || Boolean(flags["dry-run"]);
+        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const { client, projectId } = this.requireBoundContext(targetDir, flags);
+
+        const fileArg =
+            positionals[0] ||
+            (typeof flags.file === "string" ? flags.file : "") ||
+            (typeof flags["spec-file"] === "string" ? flags["spec-file"] : "");
+        const markdown = fileArg
+            ? fs.readFileSync(path.resolve(targetDir, fileArg), "utf8")
+            : typeof flags.markdown === "string"
+                ? flags.markdown
+                : "";
+        if (!markdown.trim()) {
+            throw new Error(
+                "ospec plan spec requires <spec.md> (or --file <spec.md>), e.g.: ospec plan spec docs/spec.md [--preview]",
+            );
+        }
+
+        const reqPayload = {
+            markdown,
+            defaultStageId: typeof flags.stage === "string" ? flags.stage : null,
+            autoChainSequentialL1: Boolean(flags["auto-chain"]),
+            assignDefaultActors: Boolean(flags["assign-defaults"]),
+        };
+
+        if (isPreview) {
+            const parsed = await client.parseSpec(projectId, reqPayload);
+            if (asJson) {
+                console.log(JSON.stringify(parsed, null, 2));
+                return parsed;
+            }
+            this.info(
+                `Spec 拆单预览：识别 ${parsed.stages.length} 个阶段、${parsed.tasks.length} 条任务（${parsed.dependencyCount} 条 DAG 依赖，${parsed.waveCount} 个并发波次，关键路径 ${parsed.criticalPathDays}d）`,
+            );
+            for (const t of parsed.tasks) {
+                const indent = "  ".repeat(Math.max(0, t.level - 1));
+                const gateTag = t.isHumanGate ? " [手动门禁]" : "";
+                this.info(
+                    `  ${indent}#${t.indexNumber} [Wave ${t.waveIndex} · L${t.level} · ${t.priority} · ${t.estimatedDays}d] ${t.title}${gateTag}`,
+                );
+            }
+            return parsed;
+        }
+
+        const applied = await client.applySpec(projectId, reqPayload);
+        if (asJson) {
+            console.log(JSON.stringify(applied, null, 2));
+            return applied;
+        }
+        this.success(
+            `已编译 Spec 并落盘：新建阶段 ${applied.createdStagesCount} 个、任务 ${applied.createdTasksCount} 条、DAG 依赖 ${applied.createdDependenciesCount} 条、手动门禁 ${applied.createdGatesCount} 个`,
+        );
+        for (const t of applied.tasks || []) {
+            const indent = "  ".repeat(Math.max(0, (t.level || 1) - 1));
+            const gateTag = t.isHumanGate ? " [手动门禁]" : "";
+            this.info(`  ${indent}- [L${t.level}·${t.priority}] ${t.code} (${t.id}) ${t.title}${gateTag}`);
+        }
+        return applied;
+    }
+
+    async handleWaves(args) {
+        const { flags } = parseFlags(args);
+        const asJson = Boolean(flags.json);
+        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const { client, projectId } = this.requireBoundContext(targetDir, flags);
+
+        const plan = await client.getWaves(projectId);
+        if (asJson) {
+            console.log(JSON.stringify(plan, null, 2));
+            return plan;
+        }
+        this.info(
+            `Ospec 拓扑并发波次：共 ${plan.waves.length} 波 · 总工期 ${plan.totalEstimatedDays}d · 关键路径 ${plan.criticalPathDays}d (${plan.parallelismRatio}x 并发加速) · 当前可派发 ${plan.readyToDispatchCount} 项`,
+        );
+        if (plan.criticalPathCodes && plan.criticalPathCodes.length > 0) {
+            this.info(`  关键路径 (CPM): ${plan.criticalPathCodes.join(" -> ")}`);
+        }
+        for (const w of plan.waves) {
+            this.info(
+                `\n  Wave ${w.waveIndex} (波次耗时 ${w.estimatedWaveDays}d · 就绪 ${w.readyCount} / 运行中 ${w.runningCount} / 已完成 ${w.doneCount}):`,
+            );
+            for (const t of w.tasks) {
+                const cp = t.onCriticalPath ? " ★CPM" : "";
+                const gate = t.isHumanGate ? " [手动门禁]" : "";
+                this.info(`    - [${t.readiness}] ${t.code} (L${t.level}·${t.priority}·${t.estimatedDays}d) ${t.title}${gate}${cp}`);
+            }
+        }
+        return plan;
+    }
+
+    async handleKb(args) {
+        const sub = args[0];
+        const { flags } = parseFlags(args.slice(1));
+        const asJson = Boolean(flags.json);
+        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+
+        if (sub === "locate") {
+            const feature = typeof flags.feature === "string" ? flags.feature : undefined;
+            const file = typeof flags.file === "string" ? flags.file : undefined;
+            const q = typeof flags.q === "string" ? flags.q : undefined;
+
+            // 1. Local .ospec feature index (zero-latency)
+            const localHits = [];
+            try {
+                if (feature || file) {
+                    const locator = new FeatureLocator();
+                    const located = await locator.locate(targetDir, { feature, affects: file, limit: 10 });
+                    for (const hit of located.hits || []) {
+                        localHits.push({
+                            source: "local",
+                            path: hit.path,
+                            heading: hit.heading,
+                            slug: hit.slug,
+                            lineStart: hit.lineStart,
+                            lineEnd: hit.lineEnd,
+                        });
+                    }
+                }
+            } catch {
+                // Local repo may not have an index yet; continue smoothly to Workbench
+            }
+
+            // 2. Remote Workbench shared KB (if bound)
+            let remoteHits = [];
+            let remoteError = null;
+            const auth = resolveWorkbenchAuth(targetDir, {
+                workbenchUrl: typeof flags.url === "string" ? flags.url : undefined,
+                token: typeof flags.token === "string" ? flags.token : undefined,
+            });
+            if (auth.workbenchUrl) {
+                try {
+                    const client = new WorkbenchClient(auth.workbenchUrl, auth.token);
+                    const remote = await client.locateKnowledge({
+                        projectId: auth.projectId || undefined,
+                        q,
+                        feature,
+                        file,
+                        limit: 10,
+                    });
+                    remoteHits = (remote.sections || []).map((s) => ({
+                        source: s.projectId ? "workbench:project" : "workbench:global",
+                        docId: s.docId,
+                        docTitle: s.docTitle,
+                        heading: s.heading,
+                        slug: s.slug,
+                        lineStart: s.lineStart,
+                        lineEnd: s.lineEnd,
+                        uri: s.uri,
+                        snippet: s.contentMd ? String(s.contentMd).slice(0, 200) : "",
+                    }));
+                } catch (err) {
+                    remoteError = err instanceof Error ? err.message : String(err);
+                }
+            }
+
+            const merged = {
+                query: { q: q || null, feature: feature || null, file: file || null },
+                localHits,
+                remoteHits,
+                total: localHits.length + remoteHits.length,
+                remoteError,
+            };
+            if (asJson) {
+                console.log(JSON.stringify(merged, null, 2));
+                return;
+            }
+            this.info(`混合知识库命中 ${merged.total} 条（本地 ${localHits.length} + 工作台 ${remoteHits.length}）:`);
+            for (const h of localHits) {
+                this.info(`  [local] ${h.path}#${h.heading} (L${h.lineStart}-L${h.lineEnd})`);
+            }
+            for (const h of remoteHits) {
+                this.info(`  [${h.source}] ${h.docTitle || h.docId}#${h.heading} (${h.uri || ""})`);
+            }
+            if (remoteError) {
+                this.warn(`  [workbench offline/skipped] ${remoteError}`);
+            }
+            return;
+        }
+
+        if (sub === "propose") {
+            const { client, projectId } = this.requireBoundContext(targetDir, flags);
+            const title = typeof flags.title === "string" ? flags.title.trim() : "";
+            const category = typeof flags.category === "string" ? flags.category.trim() : "经验沉淀";
+            const contentFile = typeof flags["content-file"] === "string" ? flags["content-file"] : "";
+            const contentMd = contentFile
+                ? fs.readFileSync(path.resolve(contentFile), "utf8")
+                : typeof flags.content === "string"
+                    ? flags.content
+                    : "";
+            if (!title || !contentMd.trim()) {
+                throw new Error('kb propose requires --title "..." and --content-file <md> (or --content "...")');
+            }
+            const scope = flags.scope === "global" ? "global" : "project";
+            const created = await client.proposeKnowledge({
+                scope,
+                projectId: scope === "project" ? projectId : null,
+                title,
+                category,
+                contentMd,
+            });
+            if (asJson) {
+                console.log(JSON.stringify(created, null, 2));
+                return;
+            }
+            this.success(`已提交知识提案「${created.title}」(${created.id}, status=${created.status})`);
+            return;
+        }
+
+        throw new Error(`Unknown workbench kb action: ${sub || "(empty)"}`);
+    }
+}
+
+exports.WorkbenchCommand = WorkbenchCommand;

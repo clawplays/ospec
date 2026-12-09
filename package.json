@@ -1,7 +1,7 @@
 {
   "name": "@clawplays/ospec-cli",
-  "version": "2.1.0",
-  "description": "Official OSpec CLI package for spec-driven development (SDD) and document-driven development in AI coding agent and CLI workflows.",
+  "version": "3.0.0",
+  "description": "Ospec CLI & Local-First AI Collaboration Workbench: Spec-to-DAG wave orchestration, zero-API-key local CLI runner, multi-developer RBAC, and living project knowledge.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {

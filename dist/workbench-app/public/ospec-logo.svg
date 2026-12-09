@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 132 32" fill="none">
+  <defs>
+    <linearGradient id="ospec-lock-bg" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="52%" stop-color="#1d4ed8" />
+      <stop offset="100%" stop-color="#0ea5e9" />
+    </linearGradient>
+    <radialGradient id="ospec-lock-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(9 7) rotate(48) scale(20)">
+      <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#7dd3fc" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ospec-lock-arc" x1="8" y1="24" x2="25" y2="9" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#bae6fd" />
+      <stop offset="100%" stop-color="#ffffff" />
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="30" height="30" rx="7.5" fill="url(#ospec-lock-bg)" />
+  <rect x="1" y="1" width="30" height="30" rx="7.5" fill="url(#ospec-lock-glow)" />
+  <rect x="1.5" y="1.5" width="29" height="29" rx="7" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1" />
+
+  <path d="M 20.6 7.8 A 9.4 9.4 0 0 0 7.8 20.6" stroke="#ffffff" stroke-width="2.45" stroke-linecap="round" />
+  <path d="M 11.4 24.2 A 9.4 9.4 0 0 0 24.2 11.4" stroke="url(#ospec-lock-arc)" stroke-width="2.45" stroke-linecap="round" />
+  <path d="M 9.8 22.2 L 22.2 9.8" stroke="#7dd3fc" stroke-opacity="0.85" stroke-width="1.65" stroke-linecap="round" />
+  <path d="M 16 11.9 L 20.1 16 L 16 20.1 L 11.9 16 Z" fill="#ffffff" />
+  <path d="M 16 14.1 L 17.9 16 L 16 17.9 L 14.1 16 Z" fill="#1d4ed8" />
+  <circle cx="9.6" cy="22.4" r="1.75" fill="#bae6fd" />
+  <circle cx="22.4" cy="9.6" r="2.1" fill="#ffffff" />
+
+  <text x="41" y="22.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700" letter-spacing="-0.6" fill="currentColor">Ospec</text>
+</svg>

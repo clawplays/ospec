@@ -1,0 +1,24 @@
+services:
+  ospec:
+    build: .
+    container_name: ospec-workbench
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3456}:3456"
+    environment:
+      PORT: "3456"
+      HOST: "0.0.0.0"
+      WORKBENCH_DB_PATH: "/data/workbench.db"
+      # 可选：推荐留空，部署后直接在网页「连接与设置 -> 人员与登录权限」可视化开启登录鉴权与成员个人密码
+      WORKBENCH_AUTH_PASSWORD: "${WORKBENCH_AUTH_PASSWORD:-}"
+      WORKBENCH_WORKSPACES_ROOT: "${WORKBENCH_WORKSPACES_ROOT:-}"
+      GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
+      GITLAB_TOKEN: "${GITLAB_TOKEN:-}"
+      GITEE_TOKEN: "${GITEE_TOKEN:-}"
+      GITEA_TOKEN: "${GITEA_TOKEN:-}"
+      GIT_WEBHOOK_SECRET: "${GIT_WEBHOOK_SECRET:-}"
+    volumes:
+      - ospec_data:/data
+
+volumes:
+  ospec_data:

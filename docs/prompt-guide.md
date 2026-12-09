@@ -1,104 +1,57 @@
 # Prompt Guide
 
-## Principle
+Keep prompts short and outcome-focused. With `ospec-workbench` and `ospec` skills installed, your AI coding agent automatically expands WBS hierarchy rules, DAG wave dependencies, repository hygiene, and verification contracts.
 
-Prompt OSpec with short intent, not with long internal checklists.
+---
 
-OSpec should expand the inspection, initialization, docs-maintenance, and change rules internally.
+## 1. Ospec Workbench & Multi-Agent Prompts
 
-## Recommended Prompts
-
-In normal delivery work, OSpec usage can be explained in 3 parts:
-
-1. initialize the project
-2. create and advance one change for a requirement, documentation update, or bug fix
-3. archive the accepted change after deployment and validation are complete
-
-### 1. Initialize The Project
-
-Recommended prompt:
+### Decompose a Requirement into `L1 → L2 → L3` Tasks & Parallel Waves
 
 ```text
-Use OSpec to initialize this project.
+Connect to Ospec Workbench and decompose this requirement into stages and an L1 -> L2 -> L3 task tree with real DAG dependencies, file references, and manual gates, then show the execution waves.
 ```
 
-Claude / Codex skill form:
+The agent will automatically check `ospec workbench status`, compile a structured Spec via `ospec plan spec`, and verify parallel waves and critical path via `ospec plan waves`.
+
+### Claim & Complete the Next Ready Task
+
+```text
+Claim the next highest-priority ready task from Ospec, inspect its TaskPacket and relevant docs, implement and run tests, and submit verification evidence.
+```
+
+The agent runs `ospec work next` → `ospec work packet` → `ospec kb locate` → implements & tests → `ospec work submit`.
+
+### Propose Reusable Engineering Knowledge
+
+```text
+Submit the root cause and architectural fix we just verified as an Ospec knowledge proposal for team review.
+```
+
+---
+
+## 2. Repository-Native Spec Prompts (`init / change / goal`)
+
+### Initialize Project Knowledge
 
 ```text
 Use /ospec to initialize this project.
 ```
 
-Equivalent CLI:
-
-```bash
-ospec init .
-ospec init . --summary "Internal admin portal for operations"
-ospec init . --summary "Internal admin portal for operations" --tech-stack node,react,postgres
-ospec init . --architecture "Single web app with API and shared auth" --document-language en-US
-```
-
-What this means:
-
-- `ospec init` should take the repository to a change-ready state
-- if AI assistance is available and project context is missing, OSpec can ask once for summary or tech stack
-- if no extra context is provided, OSpec should still continue with placeholder docs
-
-### 2. Create And Advance One Change
-
-Recommended prompt:
-
-```text
-Use OSpec to create and advance a change for this requirement.
-```
-
-Claude / Codex skill form:
+### Advance a Routine Change or Bug Fix
 
 ```text
 Use /ospec-change to create and advance a change for this requirement.
 ```
 
-Equivalent CLI:
-
-```bash
-ospec new docs-homepage-refresh .
-ospec new fix-login-timeout .
-ospec new update-billing-copy .
-```
-
-### 3. Archive After Acceptance
-
-Recommended prompt:
+### Advance a Full Multi-Module Goal
 
 ```text
-Use OSpec to archive this accepted change.
+Use /ospec-goal to carry this requirement through planning review, implementation, testing, and final verification.
 ```
 
-Claude / Codex skill form:
+### Archive After Acceptance
 
 ```text
 Use /ospec to archive this accepted change.
 ```
-
-Equivalent CLI:
-
-```bash
-ospec verify changes/active/<change-name>
-ospec finalize changes/active/<change-name>
-```
-
-What this means:
-
-- first complete your project-specific deployment, test, QA, or acceptance flow
-- then use `ospec verify` to confirm the change is ready
-- finally use `ospec finalize` to rebuild indexes and archive the accepted change
-
-## Prompt Boundaries
-
-You usually do not need to repeat:
-
-- the internal file checklist for init
-- protocol-shell verification steps
-- warnings like "do not create a web template" on every prompt
-- warnings like "do not start queue mode" on every prompt
-
-Those are OSpec defaults and should be enforced by the CLI and the installed skills.

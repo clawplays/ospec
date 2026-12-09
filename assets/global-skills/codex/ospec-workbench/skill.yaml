@@ -1,0 +1,9 @@
+name: ospec-workbench
+title: Ospec
+description: Connect any AI client to Ospec for zero-config local CLI execution, Stage & L1->L2->L3 DAG task decomposition, Wave concurrency planning, live repo file/CSV artifact previews, manual gates, and hybrid knowledge retrieval.
+author: Ospec Team
+license: MIT
+interface:
+  display_name: "Ospec"
+  short_description: "Ospec L1-L3 WBS decomposition & collaboration"
+  default_prompt: "Use $ospec-workbench to check ospec workbench status, connect to local Ospec (http://localhost:3456) if unbound, decompose features into Stages and L1->L2->L3 DAG tasks with explicit acceptance criteria and fileRefs, and execute tasks via atomic claim/submit."

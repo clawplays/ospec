@@ -1,59 +1,25 @@
 # Project Overview
 
-## What OSpec Is
+## What Is Ospec?
 
-The official OSpec CLI package is `@clawplays/ospec-cli`, and the official command is `ospec`. OSpec supports spec-driven development (SDD) and document-driven development for AI coding agents and CLI workflows.
+**Ospec** (`@clawplays/ospec-cli`, command `ospec`) is a **Spec-Driven R&D & AI Collaboration System** designed for both **multi-developer engineering teams** and **AI-orchestrated solo builders (OPC)**. It unifies two complementary layers:
 
-It treats docs as the source of truth for requirements and changes. Initialization sets up collaboration rules and baseline project knowledge first, then lets AI drive implementation through explicit change containers.
+1. **Repository-Native Spec & Living Knowledge Layer (`.ospec/`)**: Keeps architecture rules, decisions, active specs, and verification evidence inside your Git repository so any AI coding agent can resume seamlessly without relying on chat history.
+2. **Local-First Visual Web Workbench (`dist/workbench-app/`)**: Pre-bundled directly inside the CLI package, delivering multi-project portfolio tracking, traditional `v4.0` 5-stage SDLC templates, `L1 → L2 → L3` WBS task trees, Spec-to-DAG wave & critical-path scheduling, isolated Git Worktree local CLI dispatch, colored Git Diff review, 1-click branch merge, and 4-tier RBAC member management.
 
-## Core Principles
+---
 
-- `ospec init` should leave a repository in a change-ready state, not in a half-finished bootstrap state.
-- AI-assisted init can ask one concise follow-up for project summary or tech stack when repo context is missing.
-- Plain CLI init stays non-interactive and falls back to placeholder project docs when context is unavailable.
-- `ospec docs generate` is a later maintenance command for refreshing, repairing, or backfilling project knowledge docs.
-- The first change is still explicit. Initialization does not automatically create execution work.
-- The recommended user-facing flow is `init -> execute -> deploy/validate -> archive`.
-- Queue execution stays explicit. Use it only when the user actually wants multi-change orchestration.
+## Core Design Principles
 
-## Typical Use Cases
+1. **Zero API Keys — Direct Local CLI Reuse**: Ospec never stores LLM API keys or asks users to hand-edit MCP JSON tokens. It probes and invokes your authenticated local CLIs (`claude`, `codex`, `gemini` / `agy`) directly.
+2. **3-Level WBS (`L1 → L2 → L3`) & Topological Wave Scheduling**: Compile Markdown specs or symbolic JSON (`key` / `parentKey` / `dependsOnKeys`) atomically into `L1` Epics, `L2` Subsystems, and `L3` atomic Worktree leaves, automatically computing conflict-free parallel waves (`Wave 1..N`) and Critical Path Method (CPM) duration.
+3. **Explicit Manual Gates on High-Impact Decisions**: Routine implementation and testing flow automatically across AI agents, while architecture freeze, billing/security boundaries, and production cutover pause cleanly at **Manual Gates** for human sign-off.
+4. **Zero-Friction Local Mode + Full Team RBAC**: Run single-user locally with zero login prompts, or toggle Team Account Authentication in one click from the Web UI (`owner / maintainer / member / viewer`, `scrypt` personal passwords, `@username` accounts, and one-command LAN pairing via `ospec connect --member`).
+5. **6 Desktop Skins & Native Cross-Platform Polish**: Ships with 6 themes (*macOS Light, Warm Sand, Nord Frost, macOS Dark, Midnight Indigo, Emerald Forest*) and full macOS (`⌘K`, frosted glass headers, Homebrew/pnpm/bun `PATH` auto-discovery, `/private/var` symlink handling), Windows, and Linux support.
 
-- repositories that want consistent AI behavior
-- teams that want change execution to be visible and reviewable
-- projects that may become web, CLI, Unity, Godot, backend, or protocol-only repositories
-- environments that need the same workflow across Codex and Claude Code
+---
 
-## How OSpec Compares
+## Two Flexible Operating Modes
 
-Compared with [Spec Kit](https://github.github.com/spec-kit/) — Spec Kit emphasizes executable specifications, richer planning phases, and multi-step refinement. OSpec keeps a thinner change container and a shorter default path to delivery and archive.
-
-Compared with [Kiro](https://kiro.dev/docs/specs/) — Kiro combines specs with steering, hooks, MCP, and powers inside a broader platform. OSpec focuses on a repo-native workflow layer that stays portable across the assistants you already use.
-
-## Current Capabilities
-
-- change-ready initialization
-- project knowledge maintenance
-- active change workflow management
-- standard `finalize -> archive -> commit-ready` closeout flow
-- aggregated `PASS / WARN / FAIL` change status
-- Git hook enforcement for active changes
-- Codex and Claude Code skill install and sync
-
-## Command Model
-
-For a new directory, the normal order is:
-
-```bash
-ospec init [path]
-ospec new <change-name> [path]
-ospec verify [changes/active/<change>]
-ospec finalize [changes/active/<change>]
-```
-
-When you only need docs maintenance later, use:
-
-```bash
-ospec docs generate [path]
-```
-
-Use `ospec status [path]` separately when you want a troubleshooting snapshot instead of the default delivery flow.
+- **Visual Multi-Project & Multi-Agent Workbench Mode**: Run `ospec server start` (`http://localhost:3456`) together with `ospec connect`, `ospec plan spec/waves`, and `ospec work next`.
+- **Pure Repository-Native CLI Mode**: Run `ospec init` → `ospec change` (fast everyday changes) or `ospec goal` (controller-backed task graphs) → `ospec verify` → `ospec finalize`.

@@ -1,12 +1,25 @@
 ---
 name: ospec
-description: Document-driven OSpec workflow for initialization, change/goal routing, validation, archiving, and durable project knowledge.
-tags: [cli, workflow, automation, ospec]
+description: Spec-driven Ospec router for project initialization, Ospec Web Workbench collaboration (ospec-workbench), change/goal routing, verification, and durable living knowledge.
+tags: [cli, workflow, workbench, automation, ospec]
 ---
 
-# OSpec Router
+# Ospec Router
 
-Use this root skill as a compact router. Keep invariant safety and workflow-selection rules here; load detailed commands and stage protocols from the initialized project's indexed files only when that stage is active.
+Use this root skill as a compact router across both **Ospec Web Workbench multi-agent collaboration** (`ospec-workbench`) and **repository-native spec workflows** (`ospec-change` / `ospec-goal`).
+
+## Workbench & Multi-Agent Route (`ospec-workbench`)
+
+When the project uses **Ospec Web Workbench** (`.ospec/config.json` is present, or the user mentions Ospec Workbench / task decomposition / multi-developer collaboration / wave planning / claiming tasks):
+
+1. Load and follow the `ospec-workbench` skill (`ospec skill install --all`).
+2. **Zero API Keys & Local/Server Pairing**:
+   - Local single-machine daemon: `ospec server start` (`http://localhost:3456`) + `ospec connect http://localhost:3456 --name "<Project>" --industry <game|saas|erp|miniapp>`.
+   - Remote team server pairing: `ospec connect https://<server> --member "<username>" [--password "<password>"]`.
+3. **Stage Pipeline & `L1 → L2 → L3` Decomposition**:
+   - Compile structured Spec Markdown (`ospec plan spec <file>`) or symbolic JSON (`key` / `parentKey` / `dependsOnKeys`) into `L1` Epics, `L2` Subsystems, and `L3` atomic Worktree leaves with `fileRefs`, real DAG dependencies, and explicit Manual Gates (`--manual-gate`).
+   - Verify topological parallel waves and CPM critical path with `ospec plan waves`.
+4. **Execution Loop**: `ospec work next` → `ospec work packet <taskId>` → `ospec kb locate` → isolated Git Worktree implementation & required test verification → `ospec work submit <runId>`.
 
 ## Default Entry
 

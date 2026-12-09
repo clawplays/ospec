@@ -1,0 +1,198 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.getCredentialsPath = getCredentialsPath;
+exports.getServerStatePath = getServerStatePath;
+exports.getProjectWorkbenchConfigPath = getProjectWorkbenchConfigPath;
+exports.getLegacyProjectConfigPath = getLegacyProjectConfigPath;
+exports.normalizeWorkbenchUrl = normalizeWorkbenchUrl;
+exports.readCredentialsStore = readCredentialsStore;
+exports.saveWorkbenchCredential = saveWorkbenchCredential;
+exports.resolveWorkbenchAuth = resolveWorkbenchAuth;
+exports.readProjectWorkbenchConfig = readProjectWorkbenchConfig;
+exports.writeProjectWorkbenchConfig = writeProjectWorkbenchConfig;
+exports.detectGitRemoteUrl = detectGitRemoteUrl;
+exports.detectGitBranch = detectGitBranch;
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { execFileSync } = require("child_process");
+
+function getCredentialsDir() {
+    const custom = String(process.env.OSPEC_HOME || "").trim();
+    if (custom) {
+        return path.resolve(custom);
+    }
+    return path.join(os.homedir(), ".ospec");
+}
+
+function getCredentialsPath() {
+    return path.join(getCredentialsDir(), "credentials.json");
+}
+
+function getServerStatePath() {
+    return path.join(getCredentialsDir(), "workbench-server.json");
+}
+
+function getProjectWorkbenchConfigPath(projectDir) {
+    return path.join(path.resolve(projectDir || process.cwd()), ".ospec", "project.json");
+}
+
+function getLegacyProjectConfigPath(projectDir) {
+    return path.join(path.resolve(projectDir || process.cwd()), ".ospec", "config.json");
+}
+
+function normalizeWorkbenchUrl(rawUrl) {
+    const trimmed = String(rawUrl || "").trim();
+    if (!trimmed) {
+        return "";
+    }
+    const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+    const parsed = new URL(withProtocol);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error(`Unsupported workbench protocol: ${parsed.protocol}`);
+    }
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;
+}
+
+function readCredentialsStore() {
+    const credPath = getCredentialsPath();
+    if (!fs.existsSync(credPath)) {
+        return { version: "1.0", defaultWorkbenchUrl: null, entries: {} };
+    }
+    try {
+        const raw = fs.readFileSync(credPath, "utf8");
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object") {
+            return { version: "1.0", defaultWorkbenchUrl: null, entries: {} };
+        }
+        return {
+            version: "1.0",
+            defaultWorkbenchUrl: typeof parsed.defaultWorkbenchUrl === "string" ? parsed.defaultWorkbenchUrl : null,
+            entries: parsed.entries && typeof parsed.entries === "object" ? parsed.entries : {},
+        };
+    } catch {
+        return { version: "1.0", defaultWorkbenchUrl: null, entries: {} };
+    }
+}
+
+function saveWorkbenchCredential(workbenchUrl, token) {
+    const normalized = normalizeWorkbenchUrl(workbenchUrl);
+    if (!normalized) {
+        throw new Error("Workbench URL is required");
+    }
+    const store = readCredentialsStore();
+    store.defaultWorkbenchUrl = normalized;
+    const prev = store.entries[normalized] || {};
+    store.entries[normalized] = {
+        ...prev,
+        token: token !== undefined ? (token || null) : (prev.token || null),
+        updatedAt: new Date().toISOString(),
+    };
+    const dir = getCredentialsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const credPath = getCredentialsPath();
+    fs.writeFileSync(credPath, JSON.stringify(store, null, 2) + "\n", {
+        encoding: "utf8",
+        mode: 0o600,
+    });
+    return { credPath, workbenchUrl: normalized };
+}
+
+function readProjectWorkbenchConfig(projectDir) {
+    const primaryPath = getProjectWorkbenchConfigPath(projectDir);
+    const legacyPath = getLegacyProjectConfigPath(projectDir);
+    const cfgPath = fs.existsSync(primaryPath) ? primaryPath : fs.existsSync(legacyPath) ? legacyPath : null;
+    if (!cfgPath) {
+        return null;
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+        if (!parsed || typeof parsed !== "object") {
+            return null;
+        }
+        return parsed;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Write ONLY non-secret project binding metadata to `<repo>/.ospec/project.json`.
+ * Never stores PAT or credentials inside the repository.
+ */
+function writeProjectWorkbenchConfig(projectDir, ospecConfig) {
+    const cfgPath = getProjectWorkbenchConfigPath(projectDir);
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+    const existing = readProjectWorkbenchConfig(projectDir) || {};
+    const safeConfig = {
+        ...existing,
+        ospecVersion: "3.0",
+        protocolVersion: ospecConfig.protocolVersion || "1.0.0",
+        workbenchUrl: ospecConfig.workbenchUrl ? normalizeWorkbenchUrl(ospecConfig.workbenchUrl) : (existing.workbenchUrl || null),
+        projectId: ospecConfig.projectId || existing.projectId || null,
+        projectCode: ospecConfig.projectCode || existing.projectCode || null,
+        projectName: ospecConfig.projectName || existing.projectName || path.basename(path.resolve(projectDir || process.cwd())),
+        industry: ospecConfig.industry || existing.industry || "saas",
+        localPath: ospecConfig.localPath || path.resolve(projectDir || process.cwd()),
+        gitRemoteUrl: ospecConfig.gitRemoteUrl !== undefined ? ospecConfig.gitRemoteUrl : (existing.gitRemoteUrl || null),
+        boundAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(cfgPath, JSON.stringify(safeConfig, null, 2) + "\n", "utf8");
+    return { cfgPath, config: safeConfig };
+}
+
+function resolveWorkbenchAuth(projectDir, overrides = {}) {
+    const projectConfig = readProjectWorkbenchConfig(projectDir);
+    const store = readCredentialsStore();
+
+    const rawUrl =
+        overrides.workbenchUrl ||
+        process.env.OSPEC_WORKBENCH_URL ||
+        (projectConfig && projectConfig.workbenchUrl) ||
+        store.defaultWorkbenchUrl ||
+        "";
+    const workbenchUrl = rawUrl ? normalizeWorkbenchUrl(rawUrl) : "";
+
+    const storedEntry = workbenchUrl ? store.entries[workbenchUrl] : null;
+    const token =
+        overrides.token ||
+        process.env.OSPEC_WORKBENCH_TOKEN ||
+        (storedEntry && storedEntry.token) ||
+        null;
+
+    return {
+        workbenchUrl,
+        token,
+        projectConfig,
+        projectId: overrides.projectId || (projectConfig && projectConfig.projectId) || null,
+    };
+}
+
+function detectGitRemoteUrl(projectDir) {
+    try {
+        const out = execFileSync("git", ["config", "--get", "remote.origin.url"], {
+            cwd: path.resolve(projectDir || process.cwd()),
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+            timeout: 3000,
+        }).trim();
+        return out || null;
+    } catch {
+        return null;
+    }
+}
+
+function detectGitBranch(projectDir) {
+    try {
+        const out = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+            cwd: path.resolve(projectDir || process.cwd()),
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+            timeout: 3000,
+        }).trim();
+        return out && out !== "HEAD" ? out : "main";
+    } catch {
+        return "main";
+    }
+}

@@ -10,7 +10,7 @@ const services_1 = require("../services");
 const helpers_1 = require("../utils/helpers");
 const subcommandHelp_1 = require("../utils/subcommandHelp");
 const BaseCommand_1 = require("./BaseCommand");
-const PACKAGED_GLOBAL_SKILLS = ['ospec-change', 'ospec-goal'];
+const PACKAGED_GLOBAL_SKILLS = ['ospec-change', 'ospec-goal', 'ospec-workbench'];
 const ACTION_SKILLS = [
     {
         name: 'ospec-init',
@@ -294,6 +294,22 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
                 this.info((0, subcommandHelp_1.getSkillHelpText)());
                 return;
             }
+            const isAllFlag =
+                action === 'install-all' ||
+                skillNameOrTargetDir === '--all' ||
+                targetDir === '--all';
+            if (isAllFlag) {
+                const chosenSkill =
+                    skillNameOrTargetDir && skillNameOrTargetDir !== '--all'
+                        ? skillNameOrTargetDir
+                        : 'ospec-workbench';
+                for (const p of ['codex', 'claude', 'agy', 'cursor']) {
+                    const result = await this.installSkill(p, chosenSkill, undefined);
+                    this.success(`Installed ospec ${result.providerLabel} skill: ${result.skillName}`);
+                    this.info(`  target: ${result.targetDir}`);
+                }
+                return;
+            }
             const { provider, verb } = this.resolveAction(action);
             if (verb === 'author') {
                 this.printAuthoringGuide(skillNameOrTargetDir);
@@ -350,13 +366,23 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
     resolveAction(action) {
         switch (action) {
             case 'install':
+            case 'install-codex':
                 return { provider: 'codex', verb: 'install' };
             case 'status':
+            case 'status-codex':
                 return { provider: 'codex', verb: 'status' };
             case 'install-claude':
                 return { provider: 'claude', verb: 'install' };
             case 'status-claude':
                 return { provider: 'claude', verb: 'status' };
+            case 'install-agy':
+                return { provider: 'agy', verb: 'install' };
+            case 'status-agy':
+                return { provider: 'agy', verb: 'status' };
+            case 'install-cursor':
+                return { provider: 'cursor', verb: 'install' };
+            case 'status-cursor':
+                return { provider: 'cursor', verb: 'status' };
             case 'author':
                 return { provider: 'codex', verb: 'author' };
             case 'check':
@@ -366,7 +392,10 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
         }
     }
     getInstallAction(provider) {
-        return provider === 'claude' ? 'install-claude' : 'install';
+        if (provider === 'claude') return 'install-claude';
+        if (provider === 'agy') return 'install-agy';
+        if (provider === 'cursor') return 'install-cursor';
+        return 'install-codex';
     }
     printAuthoringGuide(targetDir) {
         const resolvedTarget = path_1.default.resolve(targetDir || process.cwd());
@@ -463,7 +492,7 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
             throw new Error(`Unknown skill name: ${first}`);
         }
         return {
-            skillName: 'ospec-change',
+            skillName: 'ospec-workbench',
             targetDir: first || undefined,
         };
     }
@@ -496,7 +525,14 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
         }));
         return {
             provider,
-            providerLabel: provider === 'claude' ? 'Claude Code' : 'Codex',
+            providerLabel:
+                provider === 'claude'
+                    ? 'Claude Code'
+                    : provider === 'agy'
+                      ? 'Antigravity'
+                      : provider === 'cursor'
+                        ? 'Cursor'
+                        : 'Codex',
             skillName,
             targetDir: skillPackage.targetDir,
             assets,
@@ -579,7 +615,7 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
         };
     }
     async buildPackageAssets(provider, definition) {
-        if (provider === 'claude') {
+        if (provider === 'claude' || provider === 'agy') {
             return [
                 {
                     relativePath: 'SKILL.md',
@@ -603,13 +639,13 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
         ];
     }
     async buildLegacyAliasPackage(provider, targetDir) {
-        if (provider === 'claude') {
+        if (provider === 'claude' || provider === 'agy') {
             return {
                 targetDir,
                 assets: [
                     {
                         relativePath: 'SKILL.md',
-                        content: this.withClaudeFrontmatter('ospec-cli', 'Legacy compatibility alias for the OSpec skill in Claude Code. Use when existing prompts, automation, or habits still refer to ospec-cli.', this.stripFrontmatter(this.buildCodexLegacyAliasFiles().skillMd)),
+                        content: this.withClaudeFrontmatter('ospec-cli', 'Legacy compatibility alias for the OSpec skill. Use when existing prompts, automation, or habits still refer to ospec-cli.', this.stripFrontmatter(this.buildCodexLegacyAliasFiles().skillMd)),
                     },
                 ],
             };
@@ -840,6 +876,20 @@ interface:
         return path_1.default.join(this.resolveProviderHome(provider), 'skills', skillName);
     }
     resolveProviderHome(provider) {
+        if (provider === 'agy') {
+            const envHome = String(process.env.AGY_HOME || process.env.ANTIGRAVITY_HOME || '').trim();
+            if (envHome) {
+                return path_1.default.resolve(envHome);
+            }
+            return path_1.default.join(os_1.default.homedir(), '.gemini', 'config');
+        }
+        if (provider === 'cursor') {
+            const envHome = String(process.env.CURSOR_HOME || '').trim();
+            if (envHome) {
+                return path_1.default.resolve(envHome);
+            }
+            return path_1.default.join(os_1.default.homedir(), '.cursor');
+        }
         const envHome = provider === 'claude'
             ? String(process.env.CLAUDE_HOME || '').trim()
             : String(process.env.CODEX_HOME || '').trim();

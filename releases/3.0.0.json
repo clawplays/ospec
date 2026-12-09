@@ -1,0 +1,28 @@
+{
+  "title_suffix": "Ospec Web Collaboration Workbench, Spec-to-DAG wave engine, zero-API-key local CLI runner, multi-developer RBAC, and v4.0 SDLC templates",
+  "summary": "Ospec 3.0.0 unifies the repository-native living knowledge workflow with the pre-bundled, server-deployable Ospec Web Collaboration Workbench (`dist/workbench-app/`). Teams and solo builders can now compile Spec Markdown directly into L1 -> L2 -> L3 WBS task trees and topological execution waves, dispatch local authenticated CLIs (Claude Code, Codex, Gemini CLI, Antigravity, Cursor, T3 Code) in isolated Git Worktrees with zero LLM API keys, review colored Git Diffs with 1-click branch merge, manage team members with scrypt passwords and 4-tier RBAC, pair across LAN or cloud servers via `ospec connect --member`, instantiate 4 traditional v4.0 5-stage engineering templates, and switch across 6 desktop skins with full macOS/Windows/Linux support.",
+  "compareUrl": "https://github.com/clawplays/ospec/compare/2.1.0...3.0.0",
+  "new": [
+    "Pre-bundled `dist/workbench-app/` Ospec Web Collaboration Workbench (zero-dependency compiled server + static SPA + Streamable HTTP `/mcp` + Outbound Bridge WebSocket + Docker Compose & systemd production deployment), launched out of the box via `ospec server start`.",
+    "Zero-API-key local AI CLI runner & capability probe: automatically detects and invokes authenticated host CLIs (`claude`, `codex`, `gemini` / `agy`, `ospec`) with macOS Homebrew/pnpm/bun PATH enrichment and `/private/var` worktree canonicalization.",
+    "Spec-to-DAG compiler & topological Wave Engine (`ospec plan spec`, `ospec plan waves`, and atomic `key` / `parentKey` / `dependsOnKeys` tree planning): compiles structured Markdown into stages, L1 -> L2 -> L3 WBS trees, conflict-free execution waves, Critical Path Method (CPM) metrics, and Manual Gates.",
+    "Isolated Git Worktree execution closed loop: DAG pre-flight guards, automatic uncommitted snapshot commits on runner exit, TaskPacket injection with historical rejection feedback, live SSE logs, colored unified Git Diff review, and 1-click merge with safe conflict rollback.",
+    "Team Member Administration, password authentication, 4-tier RBAC (`owner / maintainer / member / viewer`), anti-lockout guards, and one-command multi-developer server pairing (`ospec connect <url> --member <name> [--password <pass>]`).",
+    "Four traditional `v4.0` 5-stage engineering SDLC templates (`saas-agile`, `erp-wbs`, `miniapp-release`, `game-standard`), each shipping 5 lifecycle stages, 15-16 L1-L3 tasks, DAG dependencies, deliverable `fileRefs`, manual gates, and 2 engineering SOP documents.",
+    "Six desktop theme skins (`light` macOS Light, `warm` Warm Sand, `nord` Nord Frost, `dark` macOS Dark, `graphite` Midnight Indigo, `forest` Emerald Forest) with `Cmd+K / Ctrl+K` command palette switching.",
+    "One-command multi-harness global skill sync (`ospec skill install --all`) covering Codex, Claude Code, Antigravity (`~/.gemini`), and Cursor."
+  ],
+  "improved": [
+    "Unified product branding and UI terminology to `Ospec` and `手动门禁` (Manual Gate), accompanied by the new Orbital-Prism vector logo.",
+    "Project-scoped byte-offset incremental local token usage tracking for Claude Code, Codex, and Gemini sessions without cross-project pollution.",
+    "Outbound `ospec bridge` defaults to read-only file tree and Git Diff inspection unless `--allow-runner` is explicitly enabled, permanently blocking arbitrary custom shell commands."
+  ],
+  "fixed": [
+    "Fixed template instantiation and visual template editing so `fileRefs` and remapped `dependsOnKeys` DAG edges are preserved across edits and clones.",
+    "Fixed SQLite `workspace_settings` table migration for existing databases upgrading to 6 theme modes and Web UI auth policies, and fixed bottom-left operator popover clipping."
+  ],
+  "docs": [
+    "Added comprehensive bilingual Server Deployment & Team CLI/Skill Onboarding guides (`docs/deployment.md`, `docs/deployment.zh-CN.md`) covering Docker Compose, Linux systemd, Nginx/Caddy SSE & WebSocket reverse proxy, RBAC setup, and 3-step developer onboarding.",
+    "Refreshed `README.md`, `docs/README.zh-CN.md`, `installation`, `usage`, `project-overview`, `skills-installation`, `prompt-guide`, and `workbench/README.md`."
+  ]
+}

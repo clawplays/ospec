@@ -1,96 +1,72 @@
 # Skills 安装说明
 
-如果你主要通过 AI 使用 OSpec，小功能优先用 `/ospec-change`，复杂全流程工作用 `/ospec-goal`；这页里的显式 skill 命令主要用于手动安装、同步或排错。
+Ospec 提供 4 个托管全局技能，适配主流 AI 编程客户端：
 
-推荐提示词：
+- **`ospec-workbench`**（默认核心协同技能）：面向 Ospec 可视化工作台的本机免密钥直连、阶段流水线设计、`L1 → L2 → L3` 三级拆单、Spec-to-DAG 并发波次规划、原子抢单与防测试占盘规范。
+- **`ospec`**：仓库级协议路由、初始化、索引查询与归档门禁。
+- **`ospec-change`**：日常需求与缺陷修复的快速单变更闭环（`proposal -> tasks -> 实现 -> verify -> review`）。
+- **`ospec-goal`**：面向大型跨模块目标的任务图控制器、子代理派发与独立审查闭环。
 
-```text
-/ospec 初始化这个项目。
-/ospec 刷新或修复这个目录的项目知识层。先不要创建 change。
-/ospec-change 为这个需求创建并推进一个小 change。
-/ospec-goal 为这个需求创建并推进一个完整 goal。
-```
+---
 
-托管 skills：
+## 一键全平台安装（推荐）
 
-- `ospec`
-- `ospec-change`
-- `ospec-goal`
-
-这两个 skill 会在以下场景自动同步：
-
-- `npm install -g .`
-- `ospec init [path]`
-- `ospec update [path]`
-
-`ospec init` 与 `ospec update` 一定会同步 Codex；如果检测到 `CLAUDE_HOME` 或已有 `~/.claude` 目录，也会同步 Claude Code。
-
-对于已有项目，`ospec update [path]` 还会在刷新托管资产之前修复旧的 OSpec 足迹。
-
-## Codex
-
-检查单个托管 skill：
+执行一条命令即可把 `ospec-workbench` 同步安装到本机所有主流 AI 工具目录：
 
 ```bash
-ospec skill status ospec
-ospec skill status ospec-change
-ospec skill status ospec-goal
+ospec skill install --all
 ```
 
-显式安装或同步单个托管 skill：
+查看全平台安装状态：
 
 ```bash
+ospec skill status --all
+```
+
+在网页工作台 **「连接与设置 → 本机 AI 引擎」** 中点击 **「一键同步本机全局技能」** 也会自动完成上述同步与本机直连凭据写入。
+
+---
+
+## 按客户端单独安装或检查
+
+### 1. Codex (`~/.codex/skills/`)
+
+```bash
+ospec skill install-codex ospec-workbench
 ospec skill install ospec
 ospec skill install ospec-change
 ospec skill install ospec-goal
+ospec skill status ospec-workbench
 ```
 
-默认目录：
-
-```text
-~/.codex/skills/
-```
-
-如果你还要安装别的 skill，请显式指定名字：
+### 2. Claude Code (`~/.claude/skills/`)
 
 ```bash
-ospec skill install ospec-init
-```
-
-## Claude Code
-
-检查单个托管 skill：
-
-```bash
-ospec skill status-claude ospec
-ospec skill status-claude ospec-change
-ospec skill status-claude ospec-goal
-```
-
-显式安装或同步单个托管 skill：
-
-```bash
+ospec skill install-claude ospec-workbench
 ospec skill install-claude ospec
 ospec skill install-claude ospec-change
 ospec skill install-claude ospec-goal
+ospec skill status-claude ospec-workbench
 ```
 
-默认目录：
-
-```text
-~/.claude/skills/
-```
-
-如果你还要安装别的 skill，请显式指定名字：
+### 3. Antigravity / Gemini CLI (`~/.gemini/config/skills/`)
 
 ```bash
-ospec skill install-claude ospec-init
+ospec skill install-agy ospec-workbench
+ospec skill status-agy ospec-workbench
 ```
 
-## 提示词命名
+### 4. Cursor (`~/.cursor/skills/`)
 
-新的提示词优先使用 `/ospec`。
+```bash
+ospec skill install-cursor ospec-workbench
+ospec skill status-cursor ospec-workbench
+```
 
-当用户意图是小功能或常规改动时，优先使用 `/ospec-change`。当工作需要设计文档、实现计划、task graph、worker/review 或证据门禁时，使用 `/ospec-goal`。
+---
 
-`/ospec-cli` 只作为旧提示词或旧自动化的兼容别名保留。
+## 推荐触发方式
+
+- **接入 Ospec 工作台拆单与多 AI 协同**：直接告诉 AI「按 `ospec-workbench` 规范将当前需求拆解为阶段与 L1-L3 任务树并规划波次」或「通过 `ospec work next` 认领下一个待办任务并在独立分支完成验证提交」。
+- **单仓轻量需求**：使用 `/ospec-change 为这个需求创建并推进一个 change`。
+- **单仓复杂目标**：使用 `/ospec-goal 为这个需求创建并推进一个完整 goal`。

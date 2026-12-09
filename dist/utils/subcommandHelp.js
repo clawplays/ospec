@@ -34,11 +34,118 @@ exports.getUpdateHelpText = getUpdateHelpText;
 exports.getLoopHelpText = getLoopHelpText;
 exports.getHelpTopicHelpText = getHelpTopicHelpText;
 exports.getVersionHelpText = getVersionHelpText;
+exports.getServerHelpText = getServerHelpText;
+exports.getKbHelpText = getKbHelpText;
+exports.getWorkHelpText = getWorkHelpText;
+exports.getPlan3HelpText = getPlan3HelpText;
 exports.resolveStdoutContract = resolveStdoutContract;
 exports.getCommandHelpText = getCommandHelpText;
 exports.getGlobalHelpText = getGlobalHelpText;
 exports.getUnknownHelpTopicText = getUnknownHelpTopicText;
 const HELP_ACTIONS = new Set(['help', '--help', '-h']);
+function getConnectHelpText() {
+    return `
+Ospec Connect:
+  ospec connect [ospec-url] [options]
+    Handshake with Ospec (defaults to http://localhost:3456), bind or auto-create
+    the current project, and write non-secret .ospec/project.json.
+
+Options:
+  --name <project-name>    Project name (defaults to directory basename)
+  --industry <type>        game | saas | erp | miniapp (default: saas)
+  --priority <level>       P0 | P1 | P2 (default: P1)
+  --summary <text>         Project goal summary
+  --path <dir>             Target repository directory (default: cwd)
+  --json                   Output machine-readable JSON
+`;
+}
+function getWorkbenchHelpText() {
+    return `
+Ospec Commands:
+  ospec connect [url] [--name <name>] [--industry game|saas|erp|miniapp]
+                                                   - connect & bind/create project on Ospec
+  ospec workbench status [--path <dir>] [--json]   - show Ospec binding, stages & live project brief
+  ospec plan stage --name <name> [--gate <title>] [--status active|pending] [--json]
+                                                   - create a stage in the bound Ospec project
+  ospec plan spec <spec.md> [--preview] [--auto-chain] [--assign-defaults] [--json]
+                                                   - compile Spec/PRD Markdown into Stages + L1->L2->L3 DAG tasks
+  ospec plan task --stage <id> --title <title> [--desc <text>] [--level 1|2|3] [--parent <taskId>]
+                  [--depends <id1,id2>] [--days <n>] [--priority P0|P1|P2] [--manual-gate]
+                  [--files a.md,b.csv] [--json-file tree.json] [--spec-file spec.md] [--json]
+                                                   - create single task or atomic L1->L2->L3 tree
+  ospec plan waves [--json]                        - inspect topological concurrent Waves & Critical Path (CPM)
+  ospec plan artifacts <taskId> --files a.md,b.csv [--status in_progress|in_review|done]
+                                 [--summary "..."] [--json]
+                                                   - attach real repo fileRefs & update task progress
+  ospec work next [--client <type>] [--json]       - auto-claim & lock highest-priority (P0>P1>P2) unlocked task
+  ospec work list [--claimable] [--status <status>] [--json]
+                                                   - list tasks for the bound project
+  ospec work claim <taskId> [--client <type>] [--json]
+                                                   - atomically claim task lease
+  ospec work packet <taskId> [--json]              - fetch self-contained TaskPacket
+  ospec work submit <runId> --lease <token> [--pr <url>] [--files a.md,b.csv] [--note "..."] [--json]
+                                                   - submit deliverables & verification evidence
+  ospec work block <runId> --lease <token> --reason "..." [--severity high|medium|low] [--json]
+                                                   - report blocker & auto-create project risk
+  ospec kb search --q <query> [--json]             - hybrid knowledge locate (local .ospec + Ospec shared KB)
+`;
+}
+function getServerHelpText() {
+    return `
+Ospec Server (Detached Background Daemon):
+  ospec server start [--dir <ospec-dir>] [--port 3456] [--json]
+                                    - start Ospec as an independent OS daemon (survives chat/T3 restarts)
+  ospec server stop [--port 3456]   - stop the managed Ospec daemon
+  ospec server status [--json]      - check live health, URL, and PID
+  ospec server logs [--lines 40]    - print recent Ospec server logs
+`;
+}
+function getKbHelpText() {
+    return `
+Ospec Living Project Knowledge Base (.ospec/*.md + Ospec Shared KB):
+  ospec kb list [--path <dir>] [--json]              - list project living docs (.ospec/rules.md, architecture.md, api.md, decisions.md...)
+  ospec kb read <name> [--path <dir>] [--json]       - read one living doc (e.g. rules, architecture, api, decisions)
+  ospec kb write <name> --content "..." | --file <md>- create or update .ospec/<name>.md on demand
+  ospec kb search --q "<query>" [--json]             - hybrid search across local .ospec/ and Ospec shared KB
+  ospec kb promote <name> --title "..." [--category "..."]
+                                                     - propose a project doc to Ospec global shared knowledge
+`;
+}
+function getWorkHelpText() {
+    return `
+Ospec Task Execution Commands:
+  ospec work next [--client <type>] [--json]                  - auto-claim & lock highest-priority (P0>P1>P2) unlocked task from open pool
+  ospec work list [--claimable] [--status <status>] [--json]  - list project tasks
+  ospec work claim <taskId> [--client <type>] [--json]        - atomically claim a specific task lease
+  ospec work packet <taskId> [--json]                         - fetch redacted self-contained TaskPacket
+  ospec work submit <runId> --lease <token> [--files a.md,b.csv] [--pr <url>] [--note "..."]
+                                                              - submit deliverables & verification evidence
+  ospec work block <runId> --lease <token> --reason "..." [--severity high|medium|low]
+                                                              - report blocker & auto-create project risk
+`;
+}
+function getPlan3HelpText() {
+    return `
+Ospec Stage & L1->L2->L3 Task Decomposition Commands:
+  ospec plan stage --name "<阶段名>" [--gate "<门禁名>"] [--status active|pending] [--json]
+                                                              - create a stage pipeline node on Ospec
+  ospec plan spec <spec.md> [--preview] [--auto-chain] [--assign-defaults] [--json]
+                                                              - compile Markdown Spec (## Stage + 0/2/4-space L1/L2/L3 + [P0] [1.5d] [dep:1] [手动门禁] \`fileRefs\`)
+  ospec plan task --stage <id> --title "<任务名>" [--level 1|2|3] [--parent <taskId>] [--depends <id1,id2>]
+                  [--days <n>] [--priority P0|P1|P2] [--manual-gate] [--files a.md,b.csv] [--desc "<验收标准>"] [--json]
+                                                              - create single task or atomic L1->L2->L3 tree via --json-file <tree.json> (key/parentKey/dependsOnKeys)
+  ospec plan waves [--json]                                   - view topological concurrent Waves & Critical Path (CPM)
+  ospec plan artifacts <taskId> --files a.md,b.csv [--status in_progress|in_review|done] [--summary "..."]
+                                                              - attach real local fileRefs & update progress
+
+Decomposition Rules (L1 -> L2 -> L3):
+  - L1 (2~5d): Core module/epic per stage. Never leave complex work as a single flat L1.
+  - L2 (1~2d): Sub-module under L1 (--parent <L1_ID> or parentKey / 2-space indent).
+  - L3 (0.5~1.5d): Atomic single-worktree execution unit under L2 with explicit --desc (acceptance criteria) & --files (fileRefs).
+  - Wire --depends / dependsOnKeys ONLY for true data/API prerequisites so independent L2/L3 tasks run in parallel Waves.
+  - Leave tasks unassigned by default (open claim pool); use --manual-gate ONLY on architecture/core-design/release sign-off nodes.
+`;
+}
 const HELP_FLAGS = new Set(['--help', '-h']);
 function isHelpAction(action) {
     return HELP_ACTIONS.has(action || '');
@@ -112,10 +219,12 @@ Skills Commands:
 function getSkillHelpText() {
     return `
 Skill Package Commands:
-  ospec skill status [skill-name] [dir]          - inspect one Codex OSpec skill; managed skills are ospec, ospec-change, and ospec-goal
-  ospec skill install [skill-name] [dir]         - install one Codex OSpec skill; managed skills are ospec, ospec-change, and ospec-goal
-  ospec skill status-claude [skill-name] [dir]   - inspect one Claude Code OSpec skill; managed skills are ospec, ospec-change, and ospec-goal
-  ospec skill install-claude [skill-name] [dir]  - install one Claude Code OSpec skill; managed skills are ospec, ospec-change, and ospec-goal
+  ospec skill status [skill-name] [dir]          - inspect one Codex OSpec skill; managed skills are ospec, ospec-change, ospec-goal, and ospec-workbench
+  ospec skill install [skill-name] [dir]         - install one Codex OSpec skill; managed skills are ospec, ospec-change, ospec-goal, and ospec-workbench
+  ospec skill status-claude [skill-name] [dir]   - inspect one Claude Code OSpec skill; managed skills are ospec, ospec-change, ospec-goal, and ospec-workbench
+  ospec skill install-claude [skill-name] [dir]  - install one Claude Code OSpec skill; managed skills are ospec, ospec-change, ospec-goal, and ospec-workbench
+  ospec skill status-agy [skill-name] [dir]      - inspect one Antigravity (Agy) OSpec skill (~/.gemini/config/skills)
+  ospec skill install-agy [skill-name] [dir]     - install one Antigravity (Agy) OSpec skill (~/.gemini/config/skills)
   ospec skill author [dir]                       - show OSpec-native skill authoring workflow guidance
   ospec skill check [dir]                        - check a local skill package before install or publication
   ospec skill help                  - show skill command help
@@ -219,7 +328,7 @@ Session Commands:
 `;
 }
 function getInitUsageText() {
-    return 'Usage: ospec init [root-dir] [--summary "..."] [--tech-stack node,react] [--architecture "..."] [--document-language en-US|zh-CN|ja-JP|ar]';
+    return 'Usage: ospec init [root-dir] [--workbench <url>] [--token <pat>] [--name "..."] [--industry game|saas|erp|miniapp] [--summary "..."] [--tech-stack a,b] [--architecture "..."] [--legacy]';
 }
 function getInitHelpText() {
     return getInitUsageText();
@@ -482,31 +591,38 @@ function resolveStdoutContract(args) {
  * `ospec help <topic>` can never diverge from the commands that exist.
  */
 exports.CLI_COMMANDS = [
-    { name: 'init', signature: 'init [root-dir]', summary: 'Initialize OSpec to a change-ready state', help: getInitHelpText, machineParsedStdout: PROSE },
-    { name: 'update', signature: 'update [path]', summary: 'Repair legacy projects and refresh docs/tooling/skills', help: getUpdateHelpText, machineParsedStdout: PROSE },
-    { name: 'layout', signature: 'layout [action]', summary: 'Project layout helpers (migrate)', help: getLayoutHelpText, machineParsedStdout: PROSE },
-    { name: 'change', signature: 'change <name> [root]', summary: 'Create a classic fast-flow change (alias: new)', help: () => getChangeHelpText('change'), machineParsedStdout: PROSE },
-    { name: 'new', signature: 'new <change-name> [root]', summary: 'Backward-compatible alias for ospec change', help: () => getChangeHelpText('new'), hidden: true, machineParsedStdout: PROSE },
-    { name: 'goal', signature: 'goal <goal-name> [root]', summary: 'Create a full OSpec goal', help: getGoalHelpText, machineParsedStdout: PROSE },
-    { name: 'brainstorm', signature: 'brainstorm [path]', summary: 'Optional pre-change brainstorm artifact', help: getBrainstormHelpText, machineParsedStdout: PROSE },
-    { name: 'plan', signature: 'plan [path]', summary: 'Optional implementation plan draft', help: getPlanHelpText, machineParsedStdout: PROSE },
-    { name: 'queue', signature: 'queue [action] [path]', summary: 'Queue helpers (status, add, activate, next)', help: getQueueHelpText, machineParsedStdout: PROSE },
-    { name: 'run', signature: 'run [action] [path]', summary: 'Queue runner (start, status, step, resume, stop)', help: getRunHelpText, machineParsedStdout: PROSE },
-    { name: 'triage', signature: 'triage [action] [path]', summary: 'Triage inbox helpers (list, claim, promote)', help: getTriageHelpText, machineParsedStdout: PROSE },
-    { name: 'execute', signature: 'execute [action] [path]', summary: 'Task graph controller helpers', help: getExecuteHelpText, machineParsedStdout: PROSE },
-    { name: 'loop', signature: 'loop [action] [path]', summary: 'Goal loop controller', help: getLoopHelpText, machineParsedStdout: LOOP_STDOUT },
-    { name: 'session', signature: 'session [path]', summary: 'Session brief and safe next command', help: getSessionHelpText, machineParsedStdout: PROSE },
-    { name: 'status', signature: 'status [path]', summary: 'Project status', help: getStatusHelpText, machineParsedStdout: PROSE },
-    { name: 'progress', signature: 'progress [path]', summary: 'Workflow progress for one change', help: getProgressHelpText, machineParsedStdout: PROSE },
-    { name: 'changes', signature: 'changes [action] [path]', summary: 'Active change summaries', help: getChangesHelpText, machineParsedStdout: PROSE },
-    { name: 'index', signature: 'index [action] [path]', summary: 'Index helpers (check, build, query, gc)', help: getIndexHelpText, machineParsedStdout: PROSE },
-    { name: 'workflow', signature: 'workflow [action]', summary: 'Workflow configuration (show, list-flags, set-mode)', help: getWorkflowHelpText, machineParsedStdout: PROSE },
-    { name: 'docs', signature: 'docs [action] [path]', summary: 'Docs helpers (status, generate, sync-protocol, locate, obligations, confirm, audit, migrate)', help: getDocsHelpText, machineParsedStdout: PROSE },
-    { name: 'skills', signature: 'skills [action] [path]', summary: 'Skills status helpers', help: getSkillsHelpText, machineParsedStdout: PROSE },
-    { name: 'skill', signature: 'skill [action] [skill]', summary: 'Skill package helpers', help: getSkillHelpText, machineParsedStdout: PROSE },
-    { name: 'verify', signature: 'verify [path]', summary: 'Verify change completion', help: getVerifyHelpText, machineParsedStdout: PROSE },
-    { name: 'archive', signature: 'archive [path] [--check] [--repair]', summary: 'Archive a ready change or only check readiness', help: getArchiveHelpText, machineParsedStdout: PROSE },
-    { name: 'finalize', signature: 'finalize [path]', summary: 'Verify and archive (supports force-archive)', help: getFinalizeHelpText, machineParsedStdout: PROSE },
+    { name: 'init', signature: 'init [dir] [--workbench <url>]', summary: 'Lean OSpec 3.0 init (.ospec/project.json + rules.md; --legacy for 2.x)', help: getInitHelpText, machineParsedStdout: PROSE },
+    { name: 'connect', signature: 'connect [workbench-url]', summary: 'Connect repo to OSpec 3.0 Workbench & bind/create project', help: getConnectHelpText, machineParsedStdout: PROSE },
+    { name: 'plan', signature: 'plan <stage|task|artifacts>', summary: 'Plan stages, tasks, manual gates & fileRefs on Workbench', help: getPlan3HelpText, machineParsedStdout: PROSE },
+    { name: 'work', signature: 'work <next|list|claim|submit|block>', summary: 'Auto-claim highest priority task (P0>P1>P2) & lock, or submit/block', help: getWorkHelpText, machineParsedStdout: PROSE },
+    { name: 'kb', signature: 'kb <list|read|write|search|promote>', summary: 'Manage living project knowledge (.ospec/*.md) & hybrid search', help: getKbHelpText, machineParsedStdout: PROSE },
+    { name: 'mcp', signature: 'mcp [--path <dir>]', summary: 'Zero-config auto-reconnecting Stdio MCP proxy for any AI client', help: () => '\nUsage: ospec mcp [--path <dir>]\n  Configure {"command":"ospec","args":["mcp"]} once in Agy/Claude/Codex/Cursor/T3.\n  Auto-discovers workbench URL & port, auto-starts local server, and bridges remote servers.\n', machineParsedStdout: PROSE },
+    { name: 'bridge', signature: 'bridge [--path <dir>]', summary: 'Bridge local project folder to a remote OSpec 3.0 Workbench server', help: () => '\nUsage: ospec bridge [--path <dir>]\n  Outbound tunnel so a remote Workbench server can live-browse your local unpushed project files.\n', machineParsedStdout: PROSE },
+    { name: 'server', signature: 'server <start|stop|status|logs>', summary: 'Manage detached background Workbench daemon (default port 3456)', help: getServerHelpText, machineParsedStdout: PROSE },
+    { name: 'skill', signature: 'skill <install|install-claude|install-agy>', summary: 'Install & check global OSpec skills (Codex / Claude / Antigravity)', help: getSkillHelpText, machineParsedStdout: PROSE },
+    { name: 'workbench', signature: 'workbench [action]', summary: 'Full Workbench gateway command group', help: getWorkbenchHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'update', signature: 'update [path]', summary: 'Legacy 2.x project updater', help: getUpdateHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'layout', signature: 'layout [action]', summary: 'Legacy 2.x layout migrator', help: getLayoutHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'change', signature: 'change <name> [root]', summary: 'Legacy 2.x fast-flow change', help: () => getChangeHelpText('change'), hidden: true, machineParsedStdout: PROSE },
+    { name: 'new', signature: 'new <change-name> [root]', summary: 'Legacy alias for change', help: () => getChangeHelpText('new'), hidden: true, machineParsedStdout: PROSE },
+    { name: 'goal', signature: 'goal <goal-name> [root]', summary: 'Legacy 2.x goal workflow', help: getGoalHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'brainstorm', signature: 'brainstorm [path]', summary: 'Legacy 2.x brainstorm artifact', help: getBrainstormHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'queue', signature: 'queue [action] [path]', summary: 'Legacy 2.x queue helpers', help: getQueueHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'run', signature: 'run [action] [path]', summary: 'Legacy 2.x queue runner', help: getRunHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'triage', signature: 'triage [action] [path]', summary: 'Legacy 2.x triage inbox', help: getTriageHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'execute', signature: 'execute [action] [path]', summary: 'Legacy 2.x task graph controller', help: getExecuteHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'loop', signature: 'loop [action] [path]', summary: 'Legacy 2.x goal loop controller', help: getLoopHelpText, hidden: true, machineParsedStdout: LOOP_STDOUT },
+    { name: 'session', signature: 'session [path]', summary: 'Legacy 2.x session brief', help: getSessionHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'status', signature: 'status [path]', summary: 'Show project & Workbench status', help: getStatusHelpText, machineParsedStdout: PROSE },
+    { name: 'progress', signature: 'progress [path]', summary: 'Legacy 2.x change progress', help: getProgressHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'changes', signature: 'changes [action] [path]', summary: 'Legacy 2.x active changes', help: getChangesHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'index', signature: 'index [action] [path]', summary: 'Legacy 2.x index helpers', help: getIndexHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'workflow', signature: 'workflow [action] [path]', summary: 'Legacy 2.x workflow config', help: getWorkflowHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'docs', signature: 'docs [action] [path]', summary: 'Legacy 2.x docs helpers', help: getDocsHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'skills', signature: 'skills [action] [path]', summary: 'Legacy 2.x layered skills status', help: getSkillsHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'verify', signature: 'verify [path]', summary: 'Legacy 2.x change verify', help: getVerifyHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'archive', signature: 'archive [path]', summary: 'Legacy 2.x change archive', help: getArchiveHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'finalize', signature: 'finalize [path]', summary: 'Legacy 2.x verify and archive', help: getFinalizeHelpText, hidden: true, machineParsedStdout: PROSE },
     { name: 'help', signature: 'help [command]', summary: "Show this help, or one command's help", help: getHelpTopicHelpText, machineParsedStdout: PROSE },
     { name: 'version', signature: 'version, -v, --version', summary: 'Show version', help: getVersionHelpText, machineParsedStdout: PROSE },
 ];
