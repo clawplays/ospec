@@ -1,3 +1,4 @@
+"use strict";
 const __ospecModuleTag = {};
 void __ospecModuleTag;
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -8,6 +9,7 @@ exports.ensurePersonalBridgeDaemon = ensurePersonalBridgeDaemon;
 exports.autoWakePersonalBridgeIfConfigured = autoWakePersonalBridgeIfConfigured;
 exports.getPersonalBridgeStatus = getPersonalBridgeStatus;
 exports.stopPersonalBridgeDaemon = stopPersonalBridgeDaemon;
+exports.detectGitProxyArgs = detectGitProxyArgs;
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -58,6 +60,36 @@ function getPlatformDisplayName() {
     if (process.platform === "darwin")
         return "macOS";
     return "Linux";
+}
+function detectGitProxyArgs(repoUrl) {
+    if (!repoUrl || !/github\.com/i.test(repoUrl))
+        return [];
+    if (process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY)
+        return [];
+    if (process.platform !== "win32")
+        return [];
+    try {
+        const regOut = execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"], { encoding: "utf8", timeout: 3000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+        const enabled = /ProxyEnable\s+REG_DWORD\s+0x1\b/i.test(regOut);
+        if (!enabled)
+            return [];
+        const srvMatch = /ProxyServer\s+REG_SZ\s+([^\r\n]+)/i.exec(regOut);
+        if (!srvMatch)
+            return [];
+        let proxyVal = srvMatch[1].trim();
+        if (proxyVal.includes("=")) {
+            const httpsPart = proxyVal.split(";").find((s) => s.startsWith("https=") || s.startsWith("http="));
+            if (httpsPart)
+                proxyVal = httpsPart.split("=")[1].trim();
+        }
+        if (!proxyVal)
+            return [];
+        const proxyUrl = /^https?:\/\//i.test(proxyVal) ? proxyVal : `http://${proxyVal}`;
+        return ["-c", `http.proxy=${proxyUrl}`, "-c", `https.proxy=${proxyUrl}`];
+    }
+    catch {
+        return [];
+    }
 }
 function getBridgeStatePath() {
     return path.join(path.dirname(getCredentialsPath()), "bridge-daemon.json");
@@ -771,8 +803,30 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         if (branchName === targetBranch) {
             throw new Error("目标分支与待合入分支相同");
         }
-        const dirty = (safeGitIn(canonicalRoot, ["status", "--porcelain=v1"]) || "").trim();
-        if (dirty) {
+        let dirtyRaw = safeGitIn(canonicalRoot, ["status", "--porcelain=v1", "--untracked-files=no"]) || "";
+        if (dirtyRaw.trim()) {
+            const dirtyPaths = dirtyRaw
+                .split(/\r?\n/)
+                .filter((l) => l.trim().length > 0)
+                .map((l) => l.replace(/^\s*[MADRCU?!]+\s+/, "").trim().replace(/^"|"$/g, "").replace(/\\/g, "/"))
+                .filter(Boolean);
+            const onlyOspecKb = dirtyPaths.length > 0 &&
+                dirtyPaths.every((p) => p.startsWith(".ospec/") || p === "docs/project/feature-catalog.md");
+            if (onlyOspecKb) {
+                safeGitIn(canonicalRoot, ["add", "--", ...dirtyPaths]);
+                safeGitIn(canonicalRoot, [
+                    "-c",
+                    "user.name=OSpec Workbench",
+                    "-c",
+                    "user.email=workbench@ospec.local",
+                    "commit",
+                    "-m",
+                    "chore(ospec): sync living knowledge base before branch merge",
+                ]);
+                dirtyRaw = safeGitIn(canonicalRoot, ["status", "--porcelain=v1", "--untracked-files=no"]) || "";
+            }
+        }
+        if (dirtyRaw.trim()) {
             throw new Error(`你电脑上的主分支 (${targetBranch}) 存在未提交改动，请先提交或暂存后再合入任务分支`);
         }
         const ahead = Number.parseInt((safeGitIn(canonicalRoot, ["rev-list", "--count", `HEAD..${branchName}`]) || "0").trim(), 10) || 0;
@@ -807,6 +861,74 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             branchDeleted = safeGitIn(canonicalRoot, ["branch", "-D", branchName]) !== null;
         }
         return { targetBranch, mergeCommitSha, branchDeleted };
+    }
+    function handleGitClone(params) {
+        assertRunnerAllowed();
+        const repoUrl = String(params.repoUrl || "").trim();
+        if (!repoUrl || (!/^https?:\/\//i.test(repoUrl) && !/^git@/i.test(repoUrl))) {
+            throw new Error("非法的远端 Git 仓库 URL");
+        }
+        const branch = params.branch ? String(params.branch).trim() : "";
+        if (branch && (!SAFE_GIT_REF_RE.test(branch) || branch.startsWith("-"))) {
+            throw new Error("非法的分支名");
+        }
+        const rawRepoName = String(params.repoName || repoUrl.replace(/\.git$/i, "").split(/[/:]/).pop() || "repo")
+            .replace(/[^A-Za-z0-9._-]/g, "-")
+            .slice(0, 64);
+        const targetDir = params.targetDir && String(params.targetDir).trim()
+            ? path.resolve(String(params.targetDir).trim())
+            : path.resolve(os.homedir(), "ospec-projects", rawRepoName);
+        if (isBlockedSystemDir(targetDir)) {
+            throw new Error(`安全限制：禁止克隆至系统目录 (${targetDir})`);
+        }
+        const proxyArgs = detectGitProxyArgs(repoUrl);
+        if (!fs.existsSync(path.join(targetDir, ".git"))) {
+            fs.mkdirSync(path.dirname(targetDir), { recursive: true });
+            const cloneArgs = [...proxyArgs, "clone"];
+            if (branch)
+                cloneArgs.push("--branch", branch);
+            cloneArgs.push(repoUrl, targetDir);
+            execFileSync("git", cloneArgs, {
+                stdio: "pipe",
+                timeout: 120000,
+                windowsHide: true,
+            });
+        }
+        if (params.projectId && params.workbenchUrl) {
+            const ospecDir = path.join(targetDir, ".ospec");
+            fs.mkdirSync(ospecDir, { recursive: true });
+            fs.writeFileSync(path.join(ospecDir, "project.json"), JSON.stringify({
+                ospecVersion: "3.0",
+                protocolVersion: "1.0.0",
+                workbenchUrl: params.workbenchUrl,
+                projectId: params.projectId,
+                projectCode: params.projectCode || null,
+                projectName: params.projectName || rawRepoName,
+                industry: params.industry || "saas",
+                localPath: targetDir,
+                gitRemoteUrl: repoUrl,
+                boundAt: new Date().toISOString(),
+            }, null, 2), "utf8");
+        }
+        const activeBranch = safeGitIn(targetDir, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim() || branch || "main";
+        const commitSha = safeGitIn(targetDir, ["rev-parse", "--short", "HEAD"])?.trim() || null;
+        return { localPath: targetDir, branch: activeBranch, commitSha };
+    }
+    function handleGitPull(params) {
+        assertRunnerAllowed();
+        const canonicalRoot = resolveRoot(params);
+        const remoteOrigin = safeGitIn(canonicalRoot, ["remote", "get-url", "origin"])?.trim() || "";
+        const proxyArgs = detectGitProxyArgs(remoteOrigin);
+        const out = execFileSync("git", [...proxyArgs, "pull", "--ff-only"], {
+            cwd: canonicalRoot,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 60000,
+            windowsHide: true,
+        }).trim();
+        const branch = safeGitIn(canonicalRoot, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim() || null;
+        const commitSha = safeGitIn(canonicalRoot, ["rev-parse", "--short", "HEAD"])?.trim() || null;
+        return { localPath: canonicalRoot, branch, commitSha, summary: out || "Already up to date." };
     }
     function assertRunnerAllowed() {
         if (!allowRunner) {
@@ -1275,6 +1397,10 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 return handleGitDiff(params || {});
             if (method === "git.merge")
                 return handleGitMerge(params || {});
+            if (method === "git.clone")
+                return handleGitClone(params || {});
+            if (method === "git.pull")
+                return handleGitPull(params || {});
             if (method === "runner.spawn")
                 return handleRunnerSpawn(params || {});
             if (method === "runner.logs")

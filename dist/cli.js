@@ -515,7 +515,10 @@ async function dispatch(args) {
         command !== '--version' &&
         command !== 'bridge' &&
         command !== 'connect') {
-        autoWakePersonalBridgeIfConfigured(globalThis.process.cwd());
+        const wake = autoWakePersonalBridgeIfConfigured(globalThis.process.cwd());
+        if (wake && !wake.reused) {
+            await new Promise((r) => setTimeout(r, 950));
+        }
     }
     switch (command) {
         case 'init': {
@@ -656,8 +659,23 @@ async function dispatch(args) {
             break;
         }
         case 'status': {
+            const fsMod = require('fs');
+            const pathMod = require('path');
+            const candidateArg = commandArgs.find((a) => !a.startsWith('--'));
+            const statusRoot = pathMod.resolve(candidateArg || globalThis.process.cwd());
+            const has3Project = fsMod.existsSync(pathMod.join(statusRoot, '.ospec', 'project.json'));
+            if (has3Project && !commandArgs.includes('--legacy')) {
+                const wbCmd = new WorkbenchCommand();
+                await wbCmd.execute('status', ...(candidateArg ? ['--path', statusRoot] : []), ...commandArgs.filter((a) => a.startsWith('--')));
+                break;
+            }
             const statusCmd = new StatusCommand_1.StatusCommand();
             await statusCmd.execute(commandArgs[0]);
+            break;
+        }
+        case 'clone': {
+            const wbCmd = new WorkbenchCommand();
+            await wbCmd.execute('clone', ...commandArgs);
             break;
         }
         case 'session': {

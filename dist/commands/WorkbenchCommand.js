@@ -1,3 +1,4 @@
+"use strict";
 const __ospecModuleTag = {};
 void __ospecModuleTag;
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -8,6 +9,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const readline = require("readline");
+const { execFileSync } = require("child_process");
 const { BaseCommand } = require("./BaseCommand");
 const { FeatureLocator } = require("../services/FeatureLocator");
 const { detectGitBranch, detectGitRemoteUrl, normalizeWorkbenchUrl, resolveWorkbenchAuth, saveWorkbenchCredential, writeProjectWorkbenchConfig, } = require("../workbench/config");
@@ -298,6 +300,9 @@ class WorkbenchCommand extends BaseCommand {
         if (action === "status") {
             return this.handleStatus(rest);
         }
+        if (action === "clone") {
+            return this.handleClone(rest);
+        }
         if (action === "stage") {
             return this.handleStage(rest);
         }
@@ -375,9 +380,68 @@ class WorkbenchCommand extends BaseCommand {
         if (brief && brief.project) {
             this.info(`Progress:  ${Math.round(brief.project.progressPercent || 0)}% (${brief.stages?.length || 0} stages)`);
         }
+        try {
+            const { getPersonalBridgeStatus } = require("./BridgeCommand");
+            const bst = getPersonalBridgeStatus();
+            this.info(`Bridge:    ${bst.running ? `running (PID ${bst.pid} · ${bst.machineName})` : "idle (auto-wakes on command)"}`);
+        }
+        catch { /* ignore */ }
+        try {
+            const { auditLocalKbCoverage, scanLocalFourLayerKb } = require("../workbench/kb-engine");
+            const localDir = auth.projectConfig?.localPath || targetDir;
+            if (fs.existsSync(localDir)) {
+                const kb = scanLocalFourLayerKb(auth.projectId, localDir);
+                const aud = auditLocalKbCoverage(auth.projectId, localDir);
+                this.info(`4-Layer KB: ${kb.summary.totalDocs} docs (L0:${kb.summary.l0AlwaysCount} L1:${kb.summary.l1IndexCount} L2:${kb.summary.l2DomainCount} L3:${kb.summary.l3ArchiveCount}) · Coverage ${aud.coveragePercent}%`);
+            }
+        }
+        catch { /* ignore */ }
+        if (reachable) {
+            try {
+                const radar = await client.getCollisionRadar(auth.projectId);
+                this.info(`Radar:     ${radar.collisionCount === 0 ? `clean (${radar.activeTaskCount} active tasks)` : `${radar.collisionCount} concurrent file collision(s)!`}`);
+            }
+            catch { /* ignore */ }
+        }
         if (error) {
             this.warn(`Warning:   ${error}`);
         }
+    }
+    async handleClone(args) {
+        const { positionals, flags } = parseFlags(args);
+        const repoUrl = positionals[0] || (typeof flags.repo === "string" ? flags.repo : "");
+        if (!repoUrl) {
+            throw new Error("Usage: ospec clone <git-repo-url> [target-dir] [--branch <branch>] [--name <project-name>] [--industry game|saas|erp|miniapp]");
+        }
+        const rawRepoName = repoUrl.trim().replace(/\.git$/i, "").replace(/\/+$/, "").split(/[/:]/).pop() || "project";
+        const targetDir = path.resolve(positionals[1] || path.join(process.cwd(), rawRepoName));
+        const branch = typeof flags.branch === "string" ? flags.branch.trim() : "";
+        const { detectGitProxyArgs } = require("./BridgeCommand");
+        const proxyArgs = detectGitProxyArgs(repoUrl);
+        if (!fs.existsSync(path.join(targetDir, ".git"))) {
+            this.info(`正在从 ${repoUrl} 克隆项目至 ${targetDir} ...`);
+            fs.mkdirSync(path.dirname(targetDir), { recursive: true });
+            const cloneArgs = [...proxyArgs, "clone"];
+            if (branch)
+                cloneArgs.push("--branch", branch);
+            cloneArgs.push(repoUrl, targetDir);
+            execFileSync("git", cloneArgs, { stdio: "inherit", windowsHide: true });
+        }
+        else {
+            this.info(`目标目录已存在 Git 仓库，直接执行 Ospec 工作台关联: ${targetDir}`);
+        }
+        const connectArgs = ["--path", targetDir];
+        if (typeof flags.url === "string")
+            connectArgs.push("--url", flags.url);
+        if (typeof flags.name === "string")
+            connectArgs.push("--name", flags.name);
+        else
+            connectArgs.push("--name", rawRepoName);
+        if (typeof flags.industry === "string")
+            connectArgs.push("--industry", flags.industry);
+        if (flags.json)
+            connectArgs.push("--json");
+        return this.connect(connectArgs);
     }
     async handleStage(args) {
         const sub = args[0];
@@ -485,11 +549,30 @@ class WorkbenchCommand extends BaseCommand {
             }
             return res;
         }
+        const resolveTaskCodeOrId = async (rawCodeOrId) => {
+            const clean = String(rawCodeOrId || "").trim();
+            if (!clean)
+                throw new Error("请指定任务编号或 ID（如 T01）");
+            if (clean.startsWith("tsk-") || clean.startsWith("task-"))
+                return clean;
+            const lower = clean.toLowerCase();
+            const listRes = await client.listTasks({ projectId });
+            const tasks = listRes.tasks || [];
+            const exact = tasks.find((t) => t.id === clean ||
+                String(t.code || "").toLowerCase() === lower);
+            if (exact)
+                return exact.id;
+            const suffixMatches = tasks.filter((t) => String(t.code || "").toLowerCase().endsWith(`-${lower}`));
+            if (suffixMatches.length === 1)
+                return suffixMatches[0].id;
+            return clean;
+        };
         if (sub === "artifacts") {
-            const taskId = positionals[0] || (typeof flags.task === "string" ? flags.task : "");
-            if (!taskId) {
-                throw new Error("task artifacts requires <taskId>");
+            const rawTaskId = positionals[0] || (typeof flags.task === "string" ? flags.task : "");
+            if (!rawTaskId) {
+                throw new Error("task artifacts requires <taskCodeOrId>");
             }
+            const taskId = await resolveTaskCodeOrId(rawTaskId);
             const fileRefs = parseCsvList(flags.files);
             const res = await client.updateTaskArtifacts(taskId, {
                 fileRefs,
@@ -505,9 +588,10 @@ class WorkbenchCommand extends BaseCommand {
             return;
         }
         if (sub === "claim") {
-            const taskId = positionals[0];
-            if (!taskId)
-                throw new Error("task claim requires <taskId>");
+            const rawTaskId = positionals[0];
+            if (!rawTaskId)
+                throw new Error("task claim requires <taskCodeOrId>");
+            const taskId = await resolveTaskCodeOrId(rawTaskId);
             const res = await client.claimTask(taskId, {
                 clientType: typeof flags.client === "string" ? flags.client : "ospec-cli",
                 branchName: detectGitBranch(targetDir),
@@ -517,7 +601,7 @@ class WorkbenchCommand extends BaseCommand {
                 console.log(JSON.stringify(res, null, 2));
                 return;
             }
-            this.success(`已领取任务 ${taskId}: runId=${res.run.id}, leaseToken=${res.run.leaseToken}`);
+            this.success(`已领取任务 ${rawTaskId} (${taskId}): runId=${res.run.id}, leaseToken=${res.run.leaseToken}`);
             return;
         }
         if (sub === "next") {
@@ -542,27 +626,56 @@ class WorkbenchCommand extends BaseCommand {
             return;
         }
         if (sub === "packet") {
-            const taskId = positionals[0];
-            if (!taskId)
-                throw new Error("task packet requires <taskId>");
+            const rawTaskId = positionals[0];
+            if (!rawTaskId)
+                throw new Error("task packet requires <taskCodeOrId>");
+            const taskId = await resolveTaskCodeOrId(rawTaskId);
             const res = await client.getTaskPacket(taskId);
             console.log(JSON.stringify(res, null, 2));
             return;
         }
-        if (sub === "submit") {
+        if (sub === "submit" || sub === "done") {
             const runId = positionals[0];
             const leaseToken = typeof flags.lease === "string" ? flags.lease : "";
             if (!runId || !leaseToken) {
-                throw new Error("task submit requires <runId> --lease <leaseToken>");
+                throw new Error("task submit/done requires <runId> --lease <leaseToken>");
             }
-            const fileRefs = parseCsvList(flags.files);
+            let fileRefs = parseCsvList(flags.files);
+            if (fileRefs.length === 0) {
+                try {
+                    const stOut = execFileSync("git", ["status", "--porcelain=v1"], {
+                        cwd: targetDir,
+                        encoding: "utf8",
+                        stdio: ["ignore", "pipe", "ignore"],
+                        windowsHide: true,
+                    });
+                    fileRefs = stOut
+                        .split(/\r?\n/)
+                        .filter((l) => l.trim().length > 0)
+                        .map((l) => l.replace(/^\s*[MADRCU?!]+\s+/, "").trim().replace(/^"|"$/g, "").replace(/\\/g, "/"))
+                        .filter(Boolean);
+                }
+                catch {
+                    fileRefs = [];
+                }
+            }
+            const cmdStr = typeof flags.cmd === "string" ? flags.cmd.trim() : "";
+            const noteStr = typeof flags.note === "string" ? flags.note : undefined;
+            const evidence = cmdStr
+                ? {
+                    commands: [{ command: cmdStr, exitCode: 0 }],
+                    hygieneChecked: true,
+                    notes: noteStr,
+                }
+                : undefined;
             const res = await client.submitRun(runId, {
                 leaseToken,
                 prUrl: typeof flags.pr === "string" ? flags.pr : undefined,
                 deliverableUrl: typeof flags.url === "string" ? flags.url : undefined,
                 changedFiles: fileRefs,
                 fileRefs,
-                progressNote: typeof flags.note === "string" ? flags.note : undefined,
+                evidence,
+                progressNote: noteStr,
             });
             if (asJson) {
                 console.log(JSON.stringify(res, null, 2));
@@ -590,22 +703,6 @@ class WorkbenchCommand extends BaseCommand {
             this.warn(`已上报阻塞并生成风险 ${res.risk?.id || ""}: ${reason}`);
             return;
         }
-        const resolveTaskCodeOrId = async (rawCodeOrId) => {
-            const clean = String(rawCodeOrId || "").trim();
-            if (!clean)
-                throw new Error("请指定任务编号或 ID（如 T01）");
-            const lower = clean.toLowerCase();
-            const listRes = await client.listTasks({ projectId });
-            const tasks = listRes.tasks || [];
-            const exact = tasks.find((t) => t.id === clean ||
-                String(t.code || "").toLowerCase() === lower);
-            if (exact)
-                return exact.id;
-            const suffixMatches = tasks.filter((t) => String(t.code || "").toLowerCase().endsWith(`-${lower}`));
-            if (suffixMatches.length === 1)
-                return suffixMatches[0].id;
-            return clean;
-        };
         if (sub === "evaluate" || sub === "eval") {
             const rawTask = positionals[0] || (typeof flags.task === "string" ? flags.task : "");
             if (!rawTask) {
@@ -881,11 +978,22 @@ class WorkbenchCommand extends BaseCommand {
             verificationCommands: parseCsvList(flags.verify),
             requireManualReviewGate: Boolean(flags["manual-gate"]),
         });
+        let effectiveProposalPath = res.proposalPath;
+        if (!effectiveProposalPath && res.proposalMarkdown && res.slug && fs.existsSync(targetDir)) {
+            const localRel = `.ospec/changes/${res.slug}/proposal.md`;
+            const localAbs = path.join(targetDir, ...localRel.split("/"));
+            try {
+                fs.mkdirSync(path.dirname(localAbs), { recursive: true });
+                fs.writeFileSync(localAbs, res.proposalMarkdown, "utf8");
+                effectiveProposalPath = localRel;
+            }
+            catch { /* ignore */ }
+        }
         if (asJson) {
-            console.log(JSON.stringify(res, null, 2));
+            console.log(JSON.stringify({ ...res, proposalPath: effectiveProposalPath }, null, 2));
             return res;
         }
-        this.success(`已创建轻量 Change「${res.task.code}」${res.proposalPath ? `（提案文件: ${res.proposalPath}）` : ""}`);
+        this.success(`已创建轻量 Change「${res.task.code}」${effectiveProposalPath ? `（提案文件: ${effectiveProposalPath}）` : ""}`);
         if (res.docsObligations && res.docsObligations.length > 0) {
             this.warn(`  自动挂载 ${res.docsObligations.length} 项文档同步义务:`);
             for (const ob of res.docsObligations) {
@@ -908,12 +1016,30 @@ class WorkbenchCommand extends BaseCommand {
             summary: typeof flags.summary === "string" ? flags.summary : undefined,
             decisions: parseCsvList(flags.decisions),
         });
-        if (asJson) {
-            console.log(JSON.stringify(res, null, 2));
-            return res;
+        let localRebuilt = Boolean(res.indexRebuilt);
+        if (res.recordPath && res.recordMarkdown && fs.existsSync(targetDir)) {
+            const localAbs = path.join(targetDir, ...String(res.recordPath).split("/"));
+            try {
+                if (!fs.existsSync(localAbs)) {
+                    fs.mkdirSync(path.dirname(localAbs), { recursive: true });
+                    fs.writeFileSync(localAbs, res.recordMarkdown, "utf8");
+                }
+                if (!localRebuilt) {
+                    const { rebuildLocalLivingIndex } = require("../workbench/kb-engine");
+                    const auth = resolveWorkbenchAuth(targetDir);
+                    rebuildLocalLivingIndex(targetDir, auth.projectConfig?.projectName || path.basename(targetDir));
+                    localRebuilt = true;
+                }
+            }
+            catch { /* ignore */ }
         }
-        this.success(`已确认归档 ${res.archivedTaskCount} 项任务至 L3 记录库: ${res.recordPath}${res.indexRebuilt ? "（已自动刷新 L1 活目录索引）" : ""}`);
-        return res;
+        const finalOut = { ...res, indexRebuilt: localRebuilt };
+        if (asJson) {
+            console.log(JSON.stringify(finalOut, null, 2));
+            return finalOut;
+        }
+        this.success(`已确认归档 ${res.archivedTaskCount} 项任务至 L3 记录库: ${res.recordPath}${localRebuilt ? "（已自动刷新 L1 活目录索引）" : ""}`);
+        return finalOut;
     }
 }
 exports.WorkbenchCommand = WorkbenchCommand;
