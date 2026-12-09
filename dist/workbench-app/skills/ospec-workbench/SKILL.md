@@ -139,19 +139,28 @@ ospec plan artifacts <taskId> --files docs/gdd/core-loop.md,data/weapons.csv --s
 
 ---
 
-## 4. 极简活知识库与原子抢单执行闭环
+## 4. 四层渐进式活知识库、Change/Goal 双轨与原子抢单执行闭环
 
-1. **按需维护项目活知识库（`.ospec/*.md`，不建空模板）**：
-   - `.ospec/rules.md`（项目专属红线）、`.ospec/architecture.md`（模块边界）、`.ospec/api.md`（协议契约）、`.ospec/decisions.md`（门禁拍板日志）。
+1. **四层渐进式知识库规划（小项目零负担，大项目 500+ 文档恒定低 Token 按需索取）**：
+   - **L0 必读层 (`Always-Read` · 每次开工必读，单篇严控 ≤150 行)**：`.ospec/rules.md`（项目红线与验证命令）、`.ospec/architecture.md`（框架与顶层模块地图）、`.ospec/for-ai/routing.md`（流程与语言路由）。
+   - **L1 活目录与倒排索引层 (`Living Index` · 先查索引，严禁全库通读)**：`docs/project/feature-catalog.md`（一行一功能指针）与 `.ospec/index.json`（自动生成）。
+   - **L2 专项业务与模块层 (`On-Demand Slices` · 按代码路径 `affects` 精准切片加载)**：
+     - 模块细则放 `.ospec/modules/<module>.md`；业务需求/策划放 `docs/specs/` 或 `docs/`；接口表契约放 `.ospec/api/`；架构拍板放 `.ospec/decisions/`。
+     - 每篇 L2 文档头部写极简 Frontmatter（`affects: [src/...]`、`status: active|deprecated`），使改动对应代码时自动唤醒并触发**文档同步义务（Docs Obligations）**。
+   - **L3 变更与验收记录层 (`Sleeping Records` · 默认沉睡 0 Token)**：`.ospec/records/` 与 `changes/archive/`，由人工确认结项归档生成，仅在排查历史根因时按需检索。
    ```bash
-   ospec kb list
-   ospec kb search --q "<关键词>"     # 混合检索本地 .ospec/*.md 与 Ospec 共享知识库
-   ospec kb write architecture --content "# 核心架构\n..."
+   ospec kb index                                      # 一键生成/刷新 .ospec/index.json 与 docs/project/feature-catalog.md
+   ospec kb locate --file src/core/physics.ts          # 按代码路径精准定位 Top-K 章节行段 (#L起-止) 与文档同步义务
+   ospec kb audit                                      # 审计代码模块文档覆盖率与 L0 150 行预算健康度
    ```
-2. **从抢单池原子接单、隔离实现与验证提交**：
+2. **Change（快迭代）× Goal（多波次大目标）双轨协同与结项归档**：
+   - **轻量 Change**：单点修复/局部需求 → `ospec plan change --title "..." --affects src/a.ts`（自动落盘 proposal 提案 + 验证清单 + 文档同步检查）。
+   - **大目标 Goal**：跨模块复杂交付 → `ospec plan spec docs/spec.md`（L1→L2→L3 + DAG 波次 + Worktree 隔离并发 + 双审/手动门禁）。
+   - **确认结项归档（绝不静默归档）**：阶段或变更验收后执行 `ospec plan archive --track <goal|change>`，自动汇总已完成任务与真实证据写入 `.ospec/records/` 并刷新活目录。
+3. **从抢单池原子接单、隔离实现与验证提交**：
    ```bash
-   ospec work next --client <antigravity|codex|claude-code|t3-code> --json   # 自动按 P0>P1>P2 抢占依赖已满足的待办单并上锁
-   ospec work submit <runId> --lease <token> --files src/combat/parry.ts --note "单测与类型检查全部通过"
+   ospec work next --client <antigravity|codex|claude-code|t3-code> --json   # 自动按 P0>P1>P2 抢占非门禁就绪任务并上锁
+   ospec work submit <runId> --lease <token> --files src/combat/parry.ts --note "单测、构建与绑定文档同步核查均已通过"
    ospec work block <runId> --lease <token> --reason "缺少上游美术骨骼命名表" --severity high
    ```
 

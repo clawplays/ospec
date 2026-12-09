@@ -308,6 +308,12 @@ class WorkbenchCommand extends BaseCommand {
         if (action === "kb") {
             return this.handleKb(rest);
         }
+        if (action === "change") {
+            return this.handleQuickChange(rest);
+        }
+        if (action === "archive") {
+            return this.handleArchiveRecord(rest);
+        }
         throw new Error(`Unknown workbench action: ${action}. Run "ospec workbench --help".`);
     }
     async handleStatus(args) {
@@ -772,6 +778,58 @@ class WorkbenchCommand extends BaseCommand {
             return;
         }
         throw new Error(`Unknown workbench kb action: ${sub || "(empty)"}`);
+    }
+    async handleQuickChange(args) {
+        const { positionals, flags } = parseFlags(args);
+        const asJson = Boolean(flags.json);
+        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const { client, projectId } = this.requireBoundContext(targetDir, flags);
+        const title = (typeof flags.title === "string" && flags.title.trim()) || positionals[0] || "";
+        if (!title) {
+            throw new Error('ospec plan change requires --title "..." (or <title>) [--affects a.ts,b.ts]');
+        }
+        const res = await client.createQuickChange(projectId, {
+            title,
+            stageId: typeof flags.stage === "string" ? flags.stage : undefined,
+            priority: typeof flags.priority === "string" ? flags.priority : undefined,
+            summary: typeof flags.summary === "string" ? flags.summary : undefined,
+            affects: parseCsvList(flags.affects || flags.files),
+            verificationCommands: parseCsvList(flags.verify),
+            requireManualReviewGate: Boolean(flags["manual-gate"]),
+        });
+        if (asJson) {
+            console.log(JSON.stringify(res, null, 2));
+            return res;
+        }
+        this.success(`已创建轻量 Change「${res.task.code}」${res.proposalPath ? `（提案文件: ${res.proposalPath}）` : ""}`);
+        if (res.docsObligations && res.docsObligations.length > 0) {
+            this.warn(`  自动挂载 ${res.docsObligations.length} 项文档同步义务:`);
+            for (const ob of res.docsObligations) {
+                this.info(`    - ${ob.docPath}#L${ob.lineStart}-${ob.lineEnd} (${ob.heading})`);
+            }
+        }
+        return res;
+    }
+    async handleArchiveRecord(args) {
+        const { flags } = parseFlags(args);
+        const asJson = Boolean(flags.json);
+        const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
+        const { client, projectId } = this.requireBoundContext(targetDir, flags);
+        const track = flags.track === "change" ? "change" : "goal";
+        const res = await client.archiveWorkflowRecord(projectId, {
+            track,
+            title: typeof flags.title === "string" ? flags.title : undefined,
+            stageId: typeof flags.stage === "string" ? flags.stage : undefined,
+            taskId: typeof flags.task === "string" ? flags.task : undefined,
+            summary: typeof flags.summary === "string" ? flags.summary : undefined,
+            decisions: parseCsvList(flags.decisions),
+        });
+        if (asJson) {
+            console.log(JSON.stringify(res, null, 2));
+            return res;
+        }
+        this.success(`已确认归档 ${res.archivedTaskCount} 项任务至 L3 记录库: ${res.recordPath}${res.indexRebuilt ? "（已自动刷新 L1 活目录索引）" : ""}`);
+        return res;
     }
 }
 exports.WorkbenchCommand = WorkbenchCommand;

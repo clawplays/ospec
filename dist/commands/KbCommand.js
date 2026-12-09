@@ -7,8 +7,14 @@ const path = require("path");
 const { BaseCommand } = require("./BaseCommand");
 const { WorkbenchCommand } = require("./WorkbenchCommand");
 const { getKbHelpText } = require("../utils/subcommandHelp");
-
-const INTERNAL_IGNORE_FILES = new Set(["SKILL.md"]);
+const { resolveWorkbenchAuth } = require("../workbench/config");
+const { WorkbenchClient } = require("../workbench/client");
+const {
+    auditLocalKbCoverage,
+    locateLocalKbSlices,
+    rebuildLocalLivingIndex,
+    scanLocalFourLayerKb,
+} = require("../workbench/kb-engine");
 
 function parseArgs(args) {
     const flags = {};
@@ -41,34 +47,17 @@ function resolveDocPath(projectDir, nameOrPath) {
     if (!clean || clean.includes("..")) {
         throw new Error(`Invalid knowledge document name: ${nameOrPath}`);
     }
-    if (clean.startsWith(".ospec/")) {
+    if (
+        clean.startsWith(".ospec/") ||
+        clean.startsWith("docs/") ||
+        clean.startsWith("for-ai/") ||
+        clean.startsWith("changes/")
+    ) {
         const fileName = clean.endsWith(".md") ? clean : `${clean}.md`;
         return path.join(projectDir, ...fileName.split("/"));
     }
     const slug = clean.endsWith(".md") ? clean : `${clean}.md`;
     return path.join(projectDir, ".ospec", slug);
-}
-
-function listLocalLivingDocs(projectDir) {
-    const ospecDir = path.join(projectDir, ".ospec");
-    if (!fs.existsSync(ospecDir)) return [];
-    const results = [];
-    for (const entry of fs.readdirSync(ospecDir, { withFileTypes: true })) {
-        if (!entry.isFile() || !/\.md$/i.test(entry.name)) continue;
-        if (INTERNAL_IGNORE_FILES.has(entry.name)) continue;
-        const abs = path.join(ospecDir, entry.name);
-        const st = fs.statSync(abs);
-        const raw = fs.readFileSync(abs, "utf8");
-        const heading = raw.match(/^#\s+(.+)$/m)?.[1]?.trim() || entry.name.replace(/\.md$/i, "");
-        results.push({
-            name: entry.name.replace(/\.md$/i, ""),
-            path: `.ospec/${entry.name}`,
-            title: heading,
-            sizeBytes: st.size,
-            updatedAt: st.mtime.toISOString(),
-        });
-    }
-    return results.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 class KbCommand extends BaseCommand {
@@ -82,26 +71,98 @@ class KbCommand extends BaseCommand {
 
         switch (action) {
             case "list": {
-                const docs = listLocalLivingDocs(projectDir);
+                const scanned = scanLocalFourLayerKb("local", projectDir);
                 if (flags.json) {
-                    console.log(JSON.stringify({ projectDir, docs }, null, 2));
-                    return;
+                    console.log(JSON.stringify(scanned, null, 2));
+                    return scanned;
                 }
-                console.log("\nOSpec 3.0 Living Project Knowledge (.ospec/*.md)");
-                console.log("================================================");
-                if (docs.length === 0) {
-                    console.log("  (empty) Run `ospec kb write rules --content \"...\"` to create on demand.");
-                } else {
-                    for (const doc of docs) {
-                        console.log(`  - ${doc.path.padEnd(26)} ${doc.title} (${doc.sizeBytes} B)`);
-                    }
+                const s = scanned.summary;
+                console.log(`\nOspec 四层渐进式项目知识库（共 ${s.totalDocs} 篇 · ~${s.totalEstimatedTokens} tok）`);
+                console.log(`  L0 必读: ${s.l0AlwaysCount} 篇 (~${s.alwaysReadTokens} tok) | L1 活目录: ${s.hasFeatureCatalog ? "就绪" : "待构建"} | L2 按需: ${s.l2DomainCount} 篇 | L3 归档: ${s.l3ArchiveCount} 篇`);
+                console.log("=======================================================================");
+                for (const doc of scanned.entries) {
+                    const tag = `[${doc.layer.replace("_", "·")}]`.padEnd(13);
+                    console.log(`  ${tag} ${doc.path.padEnd(36)} ${doc.title} (~${doc.estimatedTokens || 0}t)`);
                 }
                 console.log("");
-                return;
+                return scanned;
+            }
+            case "index":
+            case "reindex": {
+                const auth = resolveWorkbenchAuth(projectDir);
+                const projName = (auth.projectConfig && auth.projectConfig.projectName) || path.basename(projectDir);
+                const built = rebuildLocalLivingIndex(auth.projectId || "local", projName, projectDir);
+                let cloudSynced = 0;
+                if (auth.workbenchUrl && auth.projectId) {
+                    try {
+                        const client = new WorkbenchClient(auth.workbenchUrl, auth.token);
+                        const remote = await client.request(
+                            "POST",
+                            `/api/projects/${encodeURIComponent(auth.projectId)}/knowledge-reindex`,
+                            {},
+                        );
+                        cloudSynced = remote.syncedToWorkbenchDb || 0;
+                    } catch {
+                        // local index already written cleanly
+                    }
+                }
+                const out = { ...built, cloudSynced };
+                if (flags.json) {
+                    console.log(JSON.stringify(out, null, 2));
+                    return out;
+                }
+                this.success(
+                    `已生成 L1 活目录 (${built.catalogPath}, ${built.catalogRows} 行) 与倒排索引 (${built.indexPath}, ${built.indexedDocs} 篇 / ${built.indexedSections} 章节)${cloudSynced ? `，已同步 ${cloudSynced} 篇至工作台检索库` : ""}`,
+                );
+                return out;
+            }
+            case "audit":
+            case "coverage": {
+                const audit = auditLocalKbCoverage("local", projectDir);
+                if (flags.json) {
+                    console.log(JSON.stringify(audit, null, 2));
+                    return audit;
+                }
+                console.log(`\nOspec 代码模块文档覆盖率审计：${audit.coveragePercent}% (${audit.coveredCodeAreas}/${audit.totalCodeAreas} 模块区已覆盖)`);
+                for (const a of audit.areas) {
+                    console.log(`  ${a.covered ? "✓" : "⚠"} ${a.area.padEnd(20)} ${a.covered ? `已绑定: ${a.boundDocs.join(", ")}` : `未覆盖 -> 建议新建 ${a.suggestedDocPath}`}`);
+                }
+                for (const iss of audit.healthIssues) {
+                    console.log(`  [${iss.severity.toUpperCase()}] ${iss.path}: ${iss.detail}`);
+                }
+                return audit;
+            }
+            case "search":
+            case "locate": {
+                const localRes = locateLocalKbSlices("local", projectDir, {
+                    file: typeof flags.file === "string" ? flags.file : typeof flags.affects === "string" ? flags.affects : undefined,
+                    feature: typeof flags.feature === "string" ? flags.feature : undefined,
+                    q: typeof flags.q === "string" ? flags.q : positionals[0],
+                    includeArchives: Boolean(flags["include-archives"]),
+                    limit: flags.limit ? Number(flags.limit) : 5,
+                });
+                if (flags.json) {
+                    console.log(JSON.stringify(localRes, null, 2));
+                    return localRes;
+                }
+                const tb = localRes.tokenBudget;
+                this.info(
+                    `Ospec 按需索取：全库 ${tb.totalRepoTokens} tok -> 仅注入 ${tb.injectedTokens} tok（节省 ${tb.savedPercent}%）`,
+                );
+                for (const d of localRes.alwaysReadDocs) {
+                    this.info(`  [L0 必读] ${d.path} (${d.lineCount} 行, ~${d.estimatedTokens}t)`);
+                }
+                for (const sl of localRes.matchedSlices) {
+                    this.info(`  [L2 命中 · ${sl.matchedRule}] ${sl.uri} — ${sl.heading} (~${sl.estimatedTokens}t)`);
+                }
+                for (const ob of localRes.obligations) {
+                    this.warn(`  [文档义务] ${ob.hint}`);
+                }
+                return localRes;
             }
             case "read": {
                 const target = positionals[0];
-                if (!target) throw new Error("Usage: ospec kb read <rules|architecture|api|decisions|slug>");
+                if (!target) throw new Error("Usage: ospec kb read <rules|architecture|api|decisions|path>");
                 const abs = resolveDocPath(projectDir, target);
                 if (!fs.existsSync(abs)) {
                     throw new Error(`Knowledge doc not found: ${abs}`);
@@ -116,7 +177,7 @@ class KbCommand extends BaseCommand {
             }
             case "write": {
                 const target = positionals[0];
-                if (!target) throw new Error("Usage: ospec kb write <name> (--content \"...\" | --file <md>)");
+                if (!target) throw new Error("Usage: ospec kb write <name-or-path> (--content \"...\" | --file <md>)");
                 let content = "";
                 if (flags.file) {
                     content = fs.readFileSync(path.resolve(String(flags.file)), "utf8");
@@ -135,11 +196,6 @@ class KbCommand extends BaseCommand {
                 }
                 this.success(`Updated project knowledge doc: ${rel}`);
                 return;
-            }
-            case "search":
-            case "locate": {
-                const wbCmd = new WorkbenchCommand();
-                return wbCmd.execute("kb", "locate", ...rest);
             }
             case "promote": {
                 const wbCmd = new WorkbenchCommand();

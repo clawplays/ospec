@@ -595,6 +595,16 @@ async function dispatch(args) {
                 await wbCmd.execute('waves', ...commandArgs.slice(1));
                 break;
             }
+            if (sub === 'change') {
+                const wbCmd = new WorkbenchCommand();
+                await wbCmd.execute('change', ...commandArgs.slice(1));
+                break;
+            }
+            if (sub === 'archive') {
+                const wbCmd = new WorkbenchCommand();
+                await wbCmd.execute('archive', ...commandArgs.slice(1));
+                break;
+            }
             const planCmd = new PlanCommand_1.PlanCommand();
             await planCmd.execute(...commandArgs);
             break;

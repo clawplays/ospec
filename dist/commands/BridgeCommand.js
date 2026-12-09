@@ -14,6 +14,12 @@ const path = require("path");
 const { execFileSync, spawn } = require("child_process");
 const { BaseCommand } = require("./BaseCommand");
 const { getCredentialsPath, resolveWorkbenchAuth } = require("../workbench/config");
+const {
+    auditLocalKbCoverage,
+    locateLocalKbSlices,
+    rebuildLocalLivingIndex,
+    scanLocalFourLayerKb,
+} = require("../workbench/kb-engine");
 const IGNORED_DIRS = new Set([
     ".git",
     ".ospec",
@@ -554,41 +560,21 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
     }
     function handleKbList(params) {
         const canonicalRoot = resolveRoot(params);
-        const ospecDir = path.join(canonicalRoot, ".ospec");
-        const entries = [];
-        const seen = new Set();
-        if (fs.existsSync(ospecDir)) {
-            for (const item of fs.readdirSync(ospecDir, { withFileTypes: true })) {
-                if (!item.isFile() || !/\.md$/i.test(item.name) || item.name === "SKILL.md")
-                    continue;
-                const abs = path.join(ospecDir, item.name);
-                const st = fs.statSync(abs);
-                const rel = `.ospec/${item.name}`;
-                const raw = fs.readFileSync(abs, "utf8").slice(0, 1024);
-                const title = raw.match(/^#\s+(.+)$/m)?.[1]?.trim() || item.name.replace(/\.md$/i, "");
-                const lower = item.name.toLowerCase();
-                const category = lower === "rules.md" ? "rules" :
-                    lower === "architecture.md" ? "architecture" :
-                        lower === "api.md" ? "api" :
-                            lower === "decisions.md" ? "decisions" : "custom";
-                seen.add(rel);
-                entries.push({ path: rel, name: item.name, title, category, sizeBytes: st.size, updatedAt: st.mtime.toISOString(), source: "ospec_dir" });
-            }
-        }
-        return {
-            projectId,
-            localPath: canonicalRoot,
-            bound: true,
-            exists: true,
-            hasOspecDir: fs.existsSync(ospecDir),
-            entries,
-            recommendedTemplates: [
-                { path: ".ospec/rules.md", title: "项目执行规则", category: "rules", description: "本项目专属规范与红线", exists: seen.has(".ospec/rules.md") },
-                { path: ".ospec/architecture.md", title: "项目框架与技术栈", category: "architecture", description: "核心框架与模块边界", exists: seen.has(".ospec/architecture.md") },
-                { path: ".ospec/api.md", title: "API 与数据契约", category: "api", description: "接口与数据结构定义", exists: seen.has(".ospec/api.md") },
-                { path: ".ospec/decisions.md", title: "关键决策记录", category: "decisions", description: "手动门禁与关键拍板历史", exists: seen.has(".ospec/decisions.md") },
-            ],
-        };
+        return scanLocalFourLayerKb(projectId, canonicalRoot);
+    }
+    function handleKbLocate(params) {
+        const canonicalRoot = resolveRoot(params);
+        return locateLocalKbSlices(projectId, canonicalRoot, params || {});
+    }
+    function handleKbAudit(params) {
+        const canonicalRoot = resolveRoot(params);
+        return auditLocalKbCoverage(projectId, canonicalRoot);
+    }
+    function handleKbReindex(params) {
+        assertRunnerAllowed();
+        const canonicalRoot = resolveRoot(params);
+        const projName = (params && params.projectName) || path.basename(canonicalRoot);
+        return rebuildLocalLivingIndex(projectId, projName, canonicalRoot);
     }
     function handleContent(params) {
         const canonicalRoot = resolveRoot(params);
@@ -1031,6 +1017,12 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 return handleTree(params || {});
             if (method === "kb.list")
                 return handleKbList(params || {});
+            if (method === "kb.locate")
+                return handleKbLocate(params || {});
+            if (method === "kb.audit")
+                return handleKbAudit(params || {});
+            if (method === "kb.reindex")
+                return handleKbReindex(params || {});
             if (method === "files.content")
                 return handleContent(params || {});
             if (method === "files.save")
