@@ -16,12 +16,12 @@ description: "Ospec 通用研发协同与任务拆单技能（适配 Antigravity
    ospec workbench status --json
    ```
 2. **单机本地开发**：若本机 Ospec 未启动，执行 `ospec server start`（默认 `http://localhost:3456` 常驻守护，自动为本机签发免密钥直连凭据）。
-3. **多人跨电脑协同开发（一行命令实名配对）**：连接团队主机（局域网 IP / Tailscale / 内网域名），自动绑定成员身份并静默写入 `~/.ospec/credentials.json`（无需手填 API Key 或复制 MCP JSON）：
+3. **多人跨电脑 / 云服务器协同开发（「谁登录网页，就调用谁的电脑」）**：连接团队服务器（公网 HTTPS 域名 / 局域网 IP / Tailscale），自动绑定成员身份、写入 `~/.ospec/credentials.json`，并**自动在当前成员电脑后台拉起个人开发机常驻桥接守护进程**（`ospec bridge status|start|stop` 可随时查看管理，无需填写 API Key 或保持前台终端开启）：
    ```bash
-   # 开放局域网模式（若成员不存在将自动入册为协作成员）：
-   ospec connect http://<团队主机IP>:3456 --member "<你的姓名或登录账号>" --role "<岗位>"
-   # 团队已开启登录口令鉴权模式：
-   ospec connect http://<团队主机IP>:3456 --member "<你的姓名或登录账号>" --password "<个人密码或团队口令>"
+   # 仅将当前个人电脑绑定到你的云端账号（无需先进具体项目目录）：
+   ospec connect https://<团队域名或IP> --member "<你的姓名或登录账号>" --password "<个人密码或团队口令>" --host-only
+   # 在具体项目目录完成成员配对 + 项目绑定 + 自动启动后台个人开发机桥接：
+   ospec connect https://<团队域名或IP> --member "<你的姓名或登录账号>" --password "<个人密码或团队口令>" --name "<项目名>" --industry <game|saas|erp|miniapp>
    ```
 4. 若当前业务目录尚未关联项目，一键建项/绑定（自动写入无密钥的 `.ospec/project.json`）：
    ```bash
@@ -160,3 +160,15 @@ ospec plan artifacts <taskId> --files docs/gdd/core-loop.md,data/weapons.csv --s
 ## 5. 仓库洁净度红线（防测试占盘）
 - Playwright / E2E 强制 `--trace retain-on-failure --video retain-on-failure`；UI 截图压缩为 `webp`。
 - 严禁提交 `playwright-report/**`、`test-results/**`、`coverage/**`、`*.webm`、`*.trace.zip`、`tmp_*`、`debug_*` 或任何 `> 500KB` 未授权二进制产物；合并结算后及时回收临时 Git Worktree（`git worktree remove --force <path> && git worktree prune`）。
+
+---
+
+## 6. 存量旧项目零侵入接入与 OSpec 1.x/2.x 平滑升级规范
+- **普通存量旧项目（从未用过 Ospec）**：
+  1. 严禁推翻或移动原有业务源码结构，仅通过 `ospec connect` 生成无密钥 `.ospec/project.json`；
+  2. 拆单前必须先扫描旧项目真实目录、模块边界、数据库/接口约定与测试命令，调用 `ospec kb write architecture` 与 `ospec kb write rules` 建立防改坏基线；
+  3. **严禁搬运旧项目已完成的历史旧账**，仅针对本次「二期增量功能 / 重构专项 / 缺陷修复」规划阶段与 `L1 → L2 → L3` 任务树，每个 `L3` 必须绑定要修改的真实旧文件路径 `fileRefs`。
+- **旧版 OSpec 1.x / 2.x 项目（含 `.ospec/docs/project/*` 与扁平长列表 `.ospec/changes/active/*/tasks.md`）**：
+  1. **原封不动保留**所有既有 `.ospec/docs/` 规范文档、历史已勾选 `[x]` 记录以及已有实测证据文件（如 `Evidence/**`）；
+  2. 将旧项目核心工作流门槛（如五步校验脚本、回归门禁铁律）同步进 3.0 知识库并写入对应 `L3` 任务的验收标准（`verificationContract`）；
+  3. 仅提取 `tasks.md` 中**尚未完成的 `[ ]` 缺口**，按业务域重构为 2~4 个清晰阶段与 `L1 → L2 → L3` 短平快原子坑位（单个 `L3` 控制在 5~15 分钟单窗口可闭环粒度，彻底避免单长线程跑 30 分钟超时断流或上下文压缩失忆），互不冲突的子系统并列编入同一并发波次（Wave）。

@@ -25,6 +25,7 @@
 
 <p align="center">
   <a href="docs/deployment.md"><strong>Server Deployment & Team Setup</strong></a> |
+  <a href="docs/legacy-migration.md"><strong>Existing Project & 2.x Upgrade</strong></a> |
   <a href="docs/installation.md">Installation</a> |
   <a href="docs/skills-installation.md">Skills Installation</a> |
   <a href="docs/usage.md">Usage</a> |

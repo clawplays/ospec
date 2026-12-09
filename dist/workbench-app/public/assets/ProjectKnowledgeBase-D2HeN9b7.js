@@ -1,4 +1,4 @@
-import{r,j as s}from"./vendor-react-CI6SGl1L.js";import{g as j,a as w}from"./index-Do0bovz-.js";const q={rules:{label:"执行规则",bg:"var(--accent-amber-soft)",color:"var(--accent-amber)"},architecture:{label:"项目框架",bg:"var(--accent-blue-soft)",color:"var(--accent-blue)"},api:{label:"API 契约",bg:"var(--accent-emerald-soft)",color:"var(--accent-emerald)"},decisions:{label:"关键决策",bg:"var(--accent-violet-soft)",color:"var(--accent-violet)"},custom:{label:"专项规范",bg:"var(--bg-active)",color:"var(--fg-secondary)"}},L={".ospec/rules.md":n=>`# ${n} · 项目执行规则
+import{r,j as s}from"./vendor-react-CI6SGl1L.js";import{g as j,a as w}from"./index-ejZl16bQ.js";const q={rules:{label:"执行规则",bg:"var(--accent-amber-soft)",color:"var(--accent-amber)"},architecture:{label:"项目框架",bg:"var(--accent-blue-soft)",color:"var(--accent-blue)"},api:{label:"API 契约",bg:"var(--accent-emerald-soft)",color:"var(--accent-emerald)"},decisions:{label:"关键决策",bg:"var(--accent-violet-soft)",color:"var(--accent-violet)"},custom:{label:"专项规范",bg:"var(--bg-active)",color:"var(--fg-secondary)"}},L={".ospec/rules.md":n=>`# ${n} · 项目执行规则
 
 > 仅记录本项目专属的研发规范与 AI 协作红线（通用流程已由全局 Skill / MCP 承载）。
 

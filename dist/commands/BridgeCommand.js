@@ -1,16 +1,18 @@
-"use strict";
+const __ospecModuleTag = {};
+void __ospecModuleTag;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BridgeCommand = void 0;
 exports.createLocalFileHandlers = createLocalFileHandlers;
 exports.startBackgroundBridgeLoop = startBackgroundBridgeLoop;
-
+exports.ensurePersonalBridgeDaemon = ensurePersonalBridgeDaemon;
+exports.getPersonalBridgeStatus = getPersonalBridgeStatus;
+exports.stopPersonalBridgeDaemon = stopPersonalBridgeDaemon;
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync, spawn } = require("child_process");
 const { BaseCommand } = require("./BaseCommand");
-const { resolveWorkbenchAuth } = require("../workbench/config");
-
+const { getCredentialsPath, resolveWorkbenchAuth } = require("../workbench/config");
 const IGNORED_DIRS = new Set([
     ".git",
     ".ospec",
@@ -48,16 +50,124 @@ const IMAGE_MIMES = {
     ".gif": "image/gif",
     ".svg": "image/svg+xml",
 };
-
+function getPlatformDisplayName() {
+    if (process.platform === "win32")
+        return "Windows";
+    if (process.platform === "darwin")
+        return "macOS";
+    return "Linux";
+}
+function getBridgeStatePath() {
+    return path.join(path.dirname(getCredentialsPath()), "bridge-daemon.json");
+}
+function getBridgeLogPath() {
+    return path.join(path.dirname(getCredentialsPath()), "logs", "bridge.log");
+}
+function readBridgeState() {
+    const p = getBridgeStatePath();
+    if (!fs.existsSync(p))
+        return {};
+    try {
+        return JSON.parse(fs.readFileSync(p, "utf8")) || {};
+    }
+    catch {
+        return {};
+    }
+}
+function writeBridgeState(state) {
+    const p = getBridgeStatePath();
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify(state, null, 2) + "\n", "utf8");
+}
+function isPidAlive(pid) {
+    if (!pid || !Number.isInteger(pid))
+        return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+function getEnrichedPath() {
+    const home = os.homedir();
+    const currentPath = process.env.PATH || "";
+    const nodeDir = path.dirname(process.execPath);
+    if (process.platform === "win32") {
+        const appDataNpm = process.env.APPDATA ? path.join(process.env.APPDATA, "npm") : "";
+        return [nodeDir, appDataNpm, currentPath].filter(Boolean).join(path.delimiter);
+    }
+    return [
+        nodeDir,
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        path.join(home, ".local", "bin"),
+        path.join(home, "Library", "pnpm"),
+        path.join(home, ".npm-global", "bin"),
+        path.join(home, ".bun", "bin"),
+        currentPath,
+    ]
+        .filter(Boolean)
+        .join(path.delimiter);
+}
+function resolveLocalBinary(binName, enrichedPath) {
+    const locator = process.platform === "win32" ? "where.exe" : "which";
+    try {
+        const out = execFileSync(locator, [binName], {
+            encoding: "utf8",
+            timeout: 2500,
+            stdio: ["ignore", "pipe", "ignore"],
+            env: { ...process.env, PATH: enrichedPath },
+        });
+        const lines = String(out || "")
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+        if (lines.length === 0)
+            return null;
+        if (process.platform === "win32") {
+            const preferred = lines.find((l) => /\.(cmd|exe|bat)$/i.test(l));
+            return preferred || lines[0];
+        }
+        return lines[0];
+    }
+    catch {
+        return null;
+    }
+}
+function listPersonalSkillTargets() {
+    const home = os.homedir();
+    return [
+        {
+            provider: "claude-code",
+            label: "Claude Code",
+            targetDir: path.join(home, ".claude", "skills", "ospec-workbench"),
+        },
+        {
+            provider: "codex",
+            label: "OpenAI Codex",
+            targetDir: path.join(home, ".codex", "skills", "ospec-workbench"),
+        },
+        {
+            provider: "gemini",
+            label: "Gemini / Antigravity",
+            targetDir: path.join(home, ".gemini", "config", "skills", "ospec-workbench"),
+        },
+        {
+            provider: "cursor",
+            label: "Cursor",
+            targetDir: path.join(home, ".cursor", "skills", "ospec-workbench"),
+        },
+    ];
+}
 function isSensitive(seg) {
     return seg === ".git" || FORBIDDEN_PATTERNS.some((re) => re.test(seg));
 }
-
 function isInsideRoot(root, target) {
     const rel = path.relative(root, target);
     return !rel || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
-
 function normalizeRel(raw) {
     const norm = String(raw || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
     if (!norm || norm.includes("\0") || /^[a-zA-Z]:/.test(norm)) {
@@ -71,20 +181,23 @@ function normalizeRel(raw) {
     }
     return segs.join("/");
 }
-
 function classifyKind(fileName) {
     const ext = path.extname(fileName).toLowerCase();
-    if (ext === ".md" || ext === ".mdx") return { kind: "markdown", mimeType: "text/markdown; charset=utf-8" };
-    if (ext === ".csv") return { kind: "table", mimeType: "text/csv; charset=utf-8" };
-    if (ext === ".tsv") return { kind: "table", mimeType: "text/tab-separated-values; charset=utf-8" };
-    if (ext === ".xlsx") return { kind: "table", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
-    if (IMAGE_MIMES[ext]) return { kind: "image", mimeType: IMAGE_MIMES[ext] };
-    if ([".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml", ".py", ".cs", ".go", ".rs", ".css", ".html", ".sql"].includes(ext)) {
+    if (ext === ".md" || ext === ".mdx")
+        return { kind: "markdown", mimeType: "text/markdown; charset=utf-8" };
+    if (ext === ".csv")
+        return { kind: "table", mimeType: "text/csv; charset=utf-8" };
+    if (ext === ".tsv")
+        return { kind: "table", mimeType: "text/tab-separated-values; charset=utf-8" };
+    if (ext === ".xlsx")
+        return { kind: "table", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
+    if (IMAGE_MIMES[ext])
+        return { kind: "image", mimeType: IMAGE_MIMES[ext] };
+    if ([".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml", ".py", ".cs", ".go", ".rs", ".css", ".html", ".sql", ".lua"].includes(ext)) {
         return { kind: "code", mimeType: "text/plain; charset=utf-8" };
     }
     return { kind: "text", mimeType: "text/plain; charset=utf-8" };
 }
-
 function parseCsvSimple(text, delimiter) {
     const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
     const rows = [];
@@ -94,19 +207,44 @@ function parseCsvSimple(text, delimiter) {
     for (let i = 0; i < clean.length; i += 1) {
         const ch = clean[i];
         if (inQuotes) {
-            if (ch === '"' && clean[i + 1] === '"') { cell += '"'; i += 1; }
-            else if (ch === '"') { inQuotes = false; }
-            else { cell += ch; }
-        } else if (ch === '"') { inQuotes = true; }
-        else if (ch === delimiter) { row.push(cell); cell = ""; }
+            if (ch === '"' && clean[i + 1] === '"') {
+                cell += '"';
+                i += 1;
+            }
+            else if (ch === '"') {
+                inQuotes = false;
+            }
+            else {
+                cell += ch;
+            }
+        }
+        else if (ch === '"') {
+            inQuotes = true;
+        }
+        else if (ch === delimiter) {
+            row.push(cell);
+            cell = "";
+        }
         else if (ch === "\r" || ch === "\n") {
-            if (ch === "\r" && clean[i + 1] === "\n") i += 1;
-            row.push(cell); rows.push(row); row = []; cell = "";
-        } else { cell += ch; }
+            if (ch === "\r" && clean[i + 1] === "\n")
+                i += 1;
+            row.push(cell);
+            rows.push(row);
+            row = [];
+            cell = "";
+        }
+        else {
+            cell += ch;
+        }
     }
-    if (cell.length > 0 || row.length > 0) { row.push(cell); rows.push(row); }
-    while (rows.length > 0 && rows[rows.length - 1].every((c) => !c.trim())) rows.pop();
-    if (rows.length === 0) return { format: delimiter === "\t" ? "tsv" : "csv", headers: [], rows: [], totalRows: 0, truncated: false };
+    if (cell.length > 0 || row.length > 0) {
+        row.push(cell);
+        rows.push(row);
+    }
+    while (rows.length > 0 && rows[rows.length - 1].every((c) => !c.trim()))
+        rows.pop();
+    if (rows.length === 0)
+        return { format: delimiter === "\t" ? "tsv" : "csv", headers: [], rows: [], totalRows: 0, truncated: false };
     return {
         format: delimiter === "\t" ? "tsv" : "csv",
         headers: rows[0],
@@ -115,38 +253,280 @@ function parseCsvSimple(text, delimiter) {
         truncated: rows.length - 1 > 500,
     };
 }
-
+const SYSTEM_BLOCKED_PREFIXES_WIN = ["c:\\windows", "c:\\program files", "c:\\programdata"];
+const SYSTEM_BLOCKED_PREFIXES_POSIX = ["/etc", "/proc", "/sys", "/dev", "/boot", "/root/.ssh"];
+function isBlockedSystemDir(absPath) {
+    const norm = absPath.toLowerCase();
+    if (process.platform === "win32") {
+        return SYSTEM_BLOCKED_PREFIXES_WIN.some((p) => norm === p || norm.startsWith(p + "\\"));
+    }
+    if (norm === "/")
+        return true;
+    return SYSTEM_BLOCKED_PREFIXES_POSIX.some((p) => norm === p || norm.startsWith(p + "/"));
+}
 function createLocalFileHandlers(projectDir, projectId, options = {}) {
-    const canonicalRoot = fs.realpathSync(path.resolve(projectDir));
+    const defaultRoot = fs.existsSync(path.resolve(projectDir || os.homedir()))
+        ? fs.realpathSync(path.resolve(projectDir || os.homedir()))
+        : os.homedir();
+    const isHostBridge = !projectId || projectId === "*";
     const allowRunner = Boolean(options.allowRunner);
     const SAFE_MODEL_RE = /^[A-Za-z0-9._:/-]{1,80}$/;
-
-    function handleTree() {
+    const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/-]{1,120}$/;
+    function resolveRoot(params) {
+        if (isHostBridge && params && typeof params.projectLocalPath === "string" && params.projectLocalPath.trim()) {
+            const candidate = path.resolve(params.projectLocalPath.trim());
+            if (!fs.existsSync(candidate) || !fs.statSync(candidate).isDirectory()) {
+                throw new Error(`你的电脑上不存在该本地目录: ${candidate}`);
+            }
+            const real = fs.realpathSync(candidate);
+            if (isBlockedSystemDir(real)) {
+                throw new Error(`安全限制：禁止将系统敏感目录作为项目目录 (${real})`);
+            }
+            return real;
+        }
+        if (isHostBridge && (!params || !params.projectLocalPath)) {
+            throw new Error("该项目尚未绑定你电脑上的本地目录");
+        }
+        return defaultRoot;
+    }
+    function handleEnvStatus() {
+        const enrichedPath = getEnrichedPath();
+        const claudeBin = resolveLocalBinary("claude", enrichedPath);
+        const codexBin = resolveLocalBinary("codex", enrichedPath);
+        const agyBin = resolveLocalBinary("agy", enrichedPath);
+        const geminiBin = resolveLocalBinary("gemini", enrichedPath);
+        const ospecBin = resolveLocalBinary("ospec", enrichedPath);
+        const agyResolved = agyBin ? "agy" : geminiBin ? "gemini" : null;
+        const agyPath = agyBin || geminiBin || null;
+        const runners = [
+            {
+                id: "claude",
+                label: "Claude Code",
+                available: Boolean(claudeBin),
+                resolvedCommand: claudeBin ? "claude -p" : null,
+                binaryPath: claudeBin,
+                hint: claudeBin ? "你的电脑已就绪 · 直接复用本地登录态" : "未在你的电脑 PATH 检测到 claude CLI",
+            },
+            {
+                id: "codex",
+                label: "OpenAI Codex",
+                available: Boolean(codexBin),
+                resolvedCommand: codexBin ? "codex exec -" : null,
+                binaryPath: codexBin,
+                hint: codexBin ? "你的电脑已就绪 · 直接复用本地登录态" : "未在你的电脑 PATH 检测到 codex CLI",
+            },
+            {
+                id: "agy",
+                label: "Gemini CLI / Antigravity",
+                available: Boolean(agyPath),
+                resolvedCommand: agyResolved ? `${agyResolved} -p` : null,
+                binaryPath: agyPath,
+                fallbackUsed: Boolean(!agyBin && geminiBin),
+                hint: agyBin
+                    ? "你的电脑已就绪 (agy -p)"
+                    : geminiBin
+                        ? "你的电脑已就绪 · 自动调用 gemini -p 执行"
+                        : "未在你的电脑 PATH 检测到 gemini 或 agy CLI",
+            },
+            {
+                id: "ospec",
+                label: "Ospec CLI",
+                available: Boolean(ospecBin),
+                resolvedCommand: ospecBin ? "ospec" : null,
+                binaryPath: ospecBin,
+                hint: ospecBin ? "你的电脑已就绪 · 后台个人开发机桥接在线" : "未在你的电脑 PATH 检测到 ospec CLI",
+            },
+        ];
+        const installedSkills = listPersonalSkillTargets().map((t) => ({
+            provider: t.provider,
+            label: t.label,
+            targetDir: t.targetDir,
+            installed: fs.existsSync(path.join(t.targetDir, "SKILL.md")),
+        }));
+        return {
+            checkedAt: new Date().toISOString(),
+            bridgePlatform: getPlatformDisplayName(),
+            runners,
+            ospecCliAvailable: Boolean(ospecBin),
+            ospecBinaryPath: ospecBin,
+            localCredentialReady: true,
+            installedSkills,
+        };
+    }
+    function handleEnvSyncSkills(params) {
+        const targets = listPersonalSkillTargets();
+        const localBundledSkillCandidates = [
+            path.resolve(__dirname, "..", "workbench-app", "skills", "ospec-workbench", "SKILL.md"),
+            path.resolve(__dirname, "..", "..", "assets", "global-skills", "codex", "ospec-workbench", "SKILL.md"),
+            path.resolve(__dirname, "..", "..", ".skills", "ospec-workbench", "SKILL.md"),
+            path.resolve(__dirname, "..", "..", "skills", "ospec-workbench", "SKILL.md"),
+        ];
+        let skillContent = "";
+        for (const c of localBundledSkillCandidates) {
+            if (fs.existsSync(c)) {
+                try {
+                    skillContent = fs.readFileSync(c, "utf8").trim();
+                    if (skillContent)
+                        break;
+                }
+                catch { /* ignore */ }
+            }
+        }
+        if (!skillContent && params && typeof params.skillMarkdown === "string") {
+            skillContent = params.skillMarkdown.trim();
+        }
+        if (!skillContent) {
+            throw new Error("未找到可同步的 ospec-workbench SKILL.md 模板");
+        }
+        const results = targets.map((t) => {
+            try {
+                fs.mkdirSync(t.targetDir, { recursive: true });
+                fs.writeFileSync(path.join(t.targetDir, "SKILL.md"), `${skillContent}\n`, "utf8");
+                return {
+                    provider: t.provider,
+                    label: t.label,
+                    targetDir: t.targetDir,
+                    ok: true,
+                    message: "已同步至你的电脑",
+                };
+            }
+            catch (err) {
+                return {
+                    provider: t.provider,
+                    label: t.label,
+                    targetDir: t.targetDir,
+                    ok: false,
+                    message: err instanceof Error ? err.message : "写入失败",
+                };
+            }
+        });
+        const okCount = results.filter((r) => r.ok).length;
+        return {
+            synced: okCount > 0,
+            localCredentialReady: true,
+            targets: results,
+            message: `已在你的电脑 (${os.hostname()}) 同步 ${okCount}/${results.length} 个 AI 客户端 Skill`,
+        };
+    }
+    function handleFsBrowse(params) {
+        const rawDir = params && typeof params.dir === "string" ? params.dir.trim() : "";
+        // On Windows, support virtual "::drives" root so users can switch between C:\, D:\, E:\, F:\
+        if (process.platform === "win32" && rawDir === "::drives") {
+            const entries = [];
+            for (const code of "CDEFGHIJKLMNOPQRSTUVWXYZ") {
+                const drive = `${code}:\\`;
+                if (fs.existsSync(drive)) {
+                    entries.push({ name: `${code}: 盘 (${drive})`, path: drive, hasGit: false, hasOspec: false });
+                }
+            }
+            return {
+                currentPath: "我的电脑 (磁盘列表)",
+                parentPath: null,
+                rootRestricted: false,
+                entries,
+            };
+        }
+        const fallback = os.homedir();
+        let targetDir = rawDir ? path.resolve(rawDir) : fallback;
+        if (!fs.existsSync(targetDir))
+            targetDir = fallback;
+        try {
+            if (!fs.statSync(targetDir).isDirectory())
+                targetDir = path.dirname(targetDir);
+        }
+        catch {
+            targetDir = fallback;
+        }
+        const canonicalCurrent = fs.realpathSync(targetDir);
+        const parsed = path.parse(canonicalCurrent);
+        const isDriveRoot = canonicalCurrent === parsed.root;
+        const parentPath = isDriveRoot
+            ? (process.platform === "win32" ? "::drives" : null)
+            : path.dirname(canonicalCurrent);
+        const entries = [];
+        let dirItems = [];
+        try {
+            dirItems = fs.readdirSync(canonicalCurrent, { withFileTypes: true });
+        }
+        catch {
+            dirItems = [];
+        }
+        for (const item of dirItems) {
+            if (!item.isDirectory())
+                continue;
+            if (item.name.startsWith(".") || item.name === "node_modules" || item.name === "$RECYCLE.BIN" || item.name === "System Volume Information") {
+                continue;
+            }
+            const full = path.join(canonicalCurrent, item.name);
+            let hasGit = false;
+            let hasOspec = false;
+            try {
+                hasGit = fs.existsSync(path.join(full, ".git"));
+                hasOspec = fs.existsSync(path.join(full, ".ospec"));
+            }
+            catch { /* ignore */ }
+            entries.push({ name: item.name, path: full, hasGit, hasOspec });
+            if (entries.length >= 120)
+                break;
+        }
+        entries.sort((a, b) => {
+            const aScore = (a.hasOspec ? 2 : 0) + (a.hasGit ? 1 : 0);
+            const bScore = (b.hasOspec ? 2 : 0) + (b.hasGit ? 1 : 0);
+            if (bScore !== aScore)
+                return bScore - aScore;
+            return a.name.localeCompare(b.name);
+        });
+        return {
+            currentPath: canonicalCurrent,
+            parentPath,
+            rootRestricted: false,
+            entries,
+        };
+    }
+    function handleTree(params) {
+        const canonicalRoot = resolveRoot(params);
         let totalFiles = 0;
         let truncated = false;
         function walk(dir, prefix, depth) {
-            if (depth > 6 || truncated) return [];
+            if (depth > 6 || truncated)
+                return [];
             let items = [];
-            try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+            try {
+                items = fs.readdirSync(dir, { withFileTypes: true });
+            }
+            catch {
+                return [];
+            }
             const dirs = [];
             const files = [];
             for (const entry of items) {
-                if (totalFiles >= 500) { truncated = true; break; }
-                if (isSensitive(entry.name)) continue;
+                if (totalFiles >= 500) {
+                    truncated = true;
+                    break;
+                }
+                if (isSensitive(entry.name))
+                    continue;
                 const full = path.join(dir, entry.name);
                 const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
                 let real;
                 let st;
                 try {
                     real = fs.realpathSync(full);
-                    if (!isInsideRoot(canonicalRoot, real)) continue;
+                    if (!isInsideRoot(canonicalRoot, real))
+                        continue;
                     st = fs.statSync(real);
-                } catch { continue; }
+                }
+                catch {
+                    continue;
+                }
                 if (st.isDirectory()) {
-                    if (IGNORED_DIRS.has(entry.name)) continue;
+                    if (IGNORED_DIRS.has(entry.name))
+                        continue;
                     dirs.push({ name: entry.name, path: rel, type: "dir", children: walk(real, rel, depth + 1) });
-                } else if (st.isFile()) {
-                    if (IGNORED_FILES.has(entry.name)) continue;
+                }
+                else if (st.isFile()) {
+                    if (IGNORED_FILES.has(entry.name))
+                        continue;
                     totalFiles += 1;
                     files.push({
                         name: entry.name,
@@ -173,25 +553,25 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             tree,
         };
     }
-
-    function handleKbList() {
+    function handleKbList(params) {
+        const canonicalRoot = resolveRoot(params);
         const ospecDir = path.join(canonicalRoot, ".ospec");
         const entries = [];
         const seen = new Set();
         if (fs.existsSync(ospecDir)) {
             for (const item of fs.readdirSync(ospecDir, { withFileTypes: true })) {
-                if (!item.isFile() || !/\.md$/i.test(item.name) || item.name === "SKILL.md") continue;
+                if (!item.isFile() || !/\.md$/i.test(item.name) || item.name === "SKILL.md")
+                    continue;
                 const abs = path.join(ospecDir, item.name);
                 const st = fs.statSync(abs);
                 const rel = `.ospec/${item.name}`;
                 const raw = fs.readFileSync(abs, "utf8").slice(0, 1024);
                 const title = raw.match(/^#\s+(.+)$/m)?.[1]?.trim() || item.name.replace(/\.md$/i, "");
                 const lower = item.name.toLowerCase();
-                const category =
-                    lower === "rules.md" ? "rules" :
+                const category = lower === "rules.md" ? "rules" :
                     lower === "architecture.md" ? "architecture" :
-                    lower === "api.md" ? "api" :
-                    lower === "decisions.md" ? "decisions" : "custom";
+                        lower === "api.md" ? "api" :
+                            lower === "decisions.md" ? "decisions" : "custom";
                 seen.add(rel);
                 entries.push({ path: rel, name: item.name, title, category, sizeBytes: st.size, updatedAt: st.mtime.toISOString(), source: "ospec_dir" });
             }
@@ -211,13 +591,15 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             ],
         };
     }
-
     function handleContent(params) {
+        const canonicalRoot = resolveRoot(params);
         const rel = normalizeRel(params.path);
         const abs = path.resolve(canonicalRoot, ...rel.split("/"));
-        if (!fs.existsSync(abs)) throw new Error(`File not found: ${rel}`);
+        if (!fs.existsSync(abs))
+            throw new Error(`File not found: ${rel}`);
         const real = fs.realpathSync(abs);
-        if (!isInsideRoot(canonicalRoot, real)) throw new Error("Path escape blocked");
+        if (!isInsideRoot(canonicalRoot, real))
+            throw new Error("Path escape blocked");
         const st = fs.statSync(real);
         const { kind, mimeType } = classifyKind(rel);
         const ext = path.extname(rel).toLowerCase();
@@ -237,7 +619,8 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             };
         }
         const buf = fs.readFileSync(real);
-        if (buf.includes(0)) throw new Error("Binary file preview not supported via bridge");
+        if (buf.includes(0))
+            throw new Error("Binary file preview not supported via bridge");
         const content = buf.toString("utf8");
         const table = kind === "table" && (ext === ".csv" || ext === ".tsv")
             ? parseCsvSimple(content, ext === ".tsv" ? "\t" : ",")
@@ -250,42 +633,63 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             mimeType,
             sizeBytes: st.size,
             updatedAt: st.mtime.toISOString(),
-            editable: false,
+            editable: allowRunner && (kind === "markdown" || kind === "code" || kind === "text"),
             content,
             table,
             rawUrl: null,
         };
     }
-
+    function handleSaveFile(params, requireMarkdown = false) {
+        assertRunnerAllowed();
+        const canonicalRoot = resolveRoot(params);
+        const rel = normalizeRel(params.path);
+        if (requireMarkdown && !/\.md$/i.test(rel)) {
+            throw new Error("项目知识库仅支持 .md 文档");
+        }
+        const abs = path.resolve(canonicalRoot, ...rel.split("/"));
+        if (!isInsideRoot(canonicalRoot, abs))
+            throw new Error("Path escape blocked");
+        const parentDir = path.dirname(abs);
+        if (!fs.existsSync(parentDir)) {
+            fs.mkdirSync(parentDir, { recursive: true });
+        }
+        const realParent = fs.realpathSync(parentDir);
+        if (!isInsideRoot(canonicalRoot, realParent))
+            throw new Error("Symlink path escape blocked");
+        fs.writeFileSync(abs, String(params.content ?? ""), "utf8");
+        return handleContent({ ...params, path: rel });
+    }
     function handleRaw(params) {
+        const canonicalRoot = resolveRoot(params);
         const rel = normalizeRel(params.path);
         const abs = path.resolve(canonicalRoot, ...rel.split("/"));
         const real = fs.realpathSync(abs);
-        if (!isInsideRoot(canonicalRoot, real)) throw new Error("Path escape blocked");
+        if (!isInsideRoot(canonicalRoot, real))
+            throw new Error("Path escape blocked");
         const { kind, mimeType } = classifyKind(rel);
-        if (kind !== "image") throw new Error("Image only");
+        if (kind !== "image")
+            throw new Error("Image only");
         const buf = fs.readFileSync(real);
         return { base64: buf.toString("base64"), mimeType, isSvg: mimeType === "image/svg+xml" };
     }
-
     const activeRunners = new Map();
-
-    function safeGit(args) {
+    function safeGitIn(cwd, args) {
         try {
             return execFileSync("git", args, {
-                cwd: canonicalRoot,
+                cwd,
                 encoding: "utf8",
-                timeout: 8000,
+                timeout: 12000,
                 maxBuffer: 4 * 1024 * 1024,
                 stdio: ["ignore", "pipe", "pipe"],
             });
-        } catch {
+        }
+        catch {
             return null;
         }
     }
-
-    function handleGitDiff() {
-        const isRepo = safeGit(["rev-parse", "--is-inside-work-tree"]);
+    function handleGitDiff(params) {
+        const canonicalRoot = resolveRoot(params);
+        const isRepo = safeGitIn(canonicalRoot, ["rev-parse", "--is-inside-work-tree"]);
         if (!isRepo || isRepo.trim() !== "true") {
             return {
                 source: "bridge",
@@ -298,26 +702,57 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 message: "桥接目录尚未初始化 Git 仓库",
             };
         }
-        const branch = safeGit(["rev-parse", "--abbrev-ref", "HEAD"])?.trim() || null;
-        const commitSha = safeGit(["rev-parse", "--short", "HEAD"])?.trim() || null;
-        const statusRaw = safeGit(["status", "--porcelain=v1"]) || "";
+        const requestedBranch = params && typeof params.branchName === "string" ? params.branchName.trim() : "";
+        if (requestedBranch && SAFE_GIT_REF_RE.test(requestedBranch)) {
+            const hasBranch = safeGitIn(canonicalRoot, ["rev-parse", "--verify", requestedBranch]);
+            if (hasBranch) {
+                const commitSha = safeGitIn(canonicalRoot, ["rev-parse", "--short", requestedBranch])?.trim() || null;
+                const nameStatus = safeGitIn(canonicalRoot, ["diff", "--name-status", `HEAD...${requestedBranch}`]) || "";
+                const files = [];
+                for (const line of nameStatus.split(/\r?\n/)) {
+                    if (!line.trim())
+                        continue;
+                    const parts = line.split("\t");
+                    const st = parts[0]?.trim() || "M";
+                    const fp = (parts[parts.length - 1] || "").trim().replace(/\\/g, "/");
+                    if (!fp || isSensitive(path.basename(fp)))
+                        continue;
+                    files.push({ status: st, path: fp, additions: 0, deletions: 0 });
+                }
+                let diffText = safeGitIn(canonicalRoot, ["diff", "--no-color", "--unified=3", `HEAD...${requestedBranch}`]) || "";
+                let truncated = false;
+                if (diffText.length > 160000) {
+                    diffText = diffText.slice(0, 160000) + "\n... [Diff truncated]";
+                    truncated = true;
+                }
+                if (files.length > 0 || diffText.trim().length > 0) {
+                    return { source: "bridge", branch: requestedBranch, commitSha, clean: files.length === 0, truncated, files, diffText };
+                }
+            }
+        }
+        const branch = safeGitIn(canonicalRoot, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim() || null;
+        const commitSha = safeGitIn(canonicalRoot, ["rev-parse", "--short", "HEAD"])?.trim() || null;
+        const statusRaw = safeGitIn(canonicalRoot, ["status", "--porcelain=v1"]) || "";
         const files = [];
         for (const line of statusRaw.split(/\r?\n/)) {
-            if (!line || line.length < 4) continue;
+            if (!line || line.length < 4)
+                continue;
             const status = line.slice(0, 2).trim() || "M";
             const filePath = line.slice(3).trim().replace(/^"|"$/g, "").replace(/\\/g, "/");
-            if (!filePath || isSensitive(path.basename(filePath))) continue;
+            if (!filePath || isSensitive(path.basename(filePath)))
+                continue;
             files.push({ status, path: filePath, additions: 0, deletions: 0 });
         }
         let diffText = "";
         const tracked = files.filter((f) => f.status !== "??").map((f) => f.path).slice(0, 50);
         if (tracked.length > 0) {
             diffText =
-                safeGit(["diff", "--no-color", "--unified=3", "HEAD", "--", ...tracked]) ||
-                safeGit(["diff", "--no-color", "--unified=3", "--", ...tracked]) ||
-                "";
-        } else if (files.length === 0 && commitSha) {
-            diffText = safeGit(["show", "--no-color", "--unified=3", "--stat", "--patch", "-n", "1", "HEAD"]) || "";
+                safeGitIn(canonicalRoot, ["diff", "--no-color", "--unified=3", "HEAD", "--", ...tracked]) ||
+                    safeGitIn(canonicalRoot, ["diff", "--no-color", "--unified=3", "--", ...tracked]) ||
+                    "";
+        }
+        else if (files.length === 0 && commitSha) {
+            diffText = safeGitIn(canonicalRoot, ["show", "--no-color", "--unified=3", "--stat", "--patch", "-n", "1", "HEAD"]) || "";
         }
         let truncated = false;
         if (diffText.length > 160000) {
@@ -326,25 +761,70 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         }
         return { source: "bridge", branch, commitSha, clean: files.length === 0, truncated, files, diffText };
     }
-
+    function handleGitMerge(params) {
+        assertRunnerAllowed();
+        const canonicalRoot = resolveRoot(params);
+        const branchName = String(params.branchName || "").trim();
+        if (!branchName || !SAFE_GIT_REF_RE.test(branchName) || branchName.startsWith("-")) {
+            throw new Error("非法的待合入 Git 分支名");
+        }
+        const strategy = params.strategy === "squash" ? "squash" : "no-ff";
+        const commitMsg = String(params.commitMessage || `feat(ospec): merge ${branchName}`).trim();
+        const targetBranch = safeGitIn(canonicalRoot, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim() || "HEAD";
+        if (branchName === targetBranch) {
+            throw new Error("目标分支与待合入分支相同");
+        }
+        const dirty = (safeGitIn(canonicalRoot, ["status", "--porcelain=v1"]) || "").trim();
+        if (dirty) {
+            throw new Error(`你电脑上的主分支 (${targetBranch}) 存在未提交改动，请先提交或暂存后再合入任务分支`);
+        }
+        const ahead = Number.parseInt((safeGitIn(canonicalRoot, ["rev-list", "--count", `HEAD..${branchName}`]) || "0").trim(), 10) || 0;
+        if (ahead > 0) {
+            try {
+                if (strategy === "squash") {
+                    execFileSync("git", ["merge", "--squash", branchName], { cwd: canonicalRoot, stdio: "pipe", timeout: 15000 });
+                    execFileSync("git", ["-c", "user.name=OSpec Workbench", "-c", "user.email=workbench@ospec.local", "commit", "-m", commitMsg], {
+                        cwd: canonicalRoot,
+                        stdio: "pipe",
+                        timeout: 15000,
+                    });
+                }
+                else {
+                    execFileSync("git", ["-c", "user.name=OSpec Workbench", "-c", "user.email=workbench@ospec.local", "merge", "--no-ff", "-m", commitMsg, branchName], {
+                        cwd: canonicalRoot,
+                        stdio: "pipe",
+                        timeout: 15000,
+                    });
+                }
+            }
+            catch {
+                safeGitIn(canonicalRoot, strategy === "squash" ? ["reset", "--hard", "HEAD"] : ["merge", "--abort"]);
+                throw new Error(`合入分支 ${branchName} 发生冲突，已自动安全回滚主分支`);
+            }
+        }
+        const mergeCommitSha = safeGitIn(canonicalRoot, ["rev-parse", "--short", "HEAD"])?.trim() || null;
+        let branchDeleted = false;
+        if (params.deleteBranch !== false) {
+            branchDeleted = safeGitIn(canonicalRoot, ["branch", "-D", branchName]) !== null;
+        }
+        return { targetBranch, mergeCommitSha, branchDeleted };
+    }
     function assertRunnerAllowed() {
         if (!allowRunner) {
-            throw new Error(
-                "安全限制：本机 Bridge 默认处于只读安全模式（仅开放文件预览与 Git Diff）。如需允许远端工作台拉起本机 AI CLI，请在本地显式执行 ospec bridge --allow-runner",
-            );
+            throw new Error("安全限制：本机 Bridge 默认处于只读安全模式（仅开放文件预览与 Git Diff）。如需允许远端工作台拉起本机 AI CLI，请在本地显式执行 ospec bridge --allow-runner");
         }
     }
-
     function pruneBridgeRunners() {
-        if (activeRunners.size <= 30) return;
+        if (activeRunners.size <= 30)
+            return;
         for (const [id, rec] of activeRunners.entries()) {
-            if (activeRunners.size <= 30) break;
+            if (activeRunners.size <= 30)
+                break;
             if (rec.status !== "running") {
                 activeRunners.delete(id);
             }
         }
     }
-
     function handleRunnerSpawn(params) {
         assertRunnerAllowed();
         const runnerId = params.runnerId || `brgrun-${Date.now().toString(36)}`;
@@ -355,84 +835,75 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         if (!["claude", "codex", "agy"].includes(runner)) {
             throw new Error(`不支持的受管 AI CLI 类型: ${runner}`);
         }
-
+        const canonicalRoot = resolveRoot(params);
         const prompt = String(params.prompt || "");
         const model = params.model ? String(params.model).trim() : "";
         if (model && (!SAFE_MODEL_RE.test(model) || model.startsWith("-"))) {
             throw new Error("模型参数包含非法字符");
         }
-
-        // Enrich PATH on macOS/Linux so Homebrew (/opt/homebrew/bin) & ~/.local/bin CLIs always resolve
-        const home = os.homedir();
-        const currentPath = process.env.PATH || "";
-        const enrichedPath =
-            process.platform === "win32"
-                ? currentPath
-                : [
-                      "/opt/homebrew/bin",
-                      "/usr/local/bin",
-                      path.join(home, ".local", "bin"),
-                      path.join(home, "Library", "pnpm"),
-                      path.join(home, ".npm-global", "bin"),
-                      path.join(home, ".bun", "bin"),
-                      currentPath,
-                  ]
-                      .filter(Boolean)
-                      .join(path.delimiter);
-
-        // Pipe prompt safely via child stdin — NEVER concatenate multi-line prompt into shell args!
+        const enrichedPath = getEnrichedPath();
+        let workingDir = canonicalRoot;
+        let worktreePath = null;
+        let branchName = null;
+        if (params.useWorktree && safeGitIn(canonicalRoot, ["rev-parse", "--is-inside-work-tree"])?.trim() === "true") {
+            const safeTask = String(params.taskCode || "task").toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+            const suffix = Date.now().toString(36).slice(-4);
+            const candidateBranch = `ospec/${safeTask}-${suffix}`;
+            const wtBase = path.join(os.tmpdir(), "ospec-worktrees");
+            fs.mkdirSync(wtBase, { recursive: true });
+            const candidateWt = path.join(wtBase, `${safeTask}-${suffix}`);
+            const added = safeGitIn(canonicalRoot, ["worktree", "add", "-b", candidateBranch, candidateWt, "HEAD"]);
+            if (added !== null && fs.existsSync(candidateWt)) {
+                workingDir = candidateWt;
+                worktreePath = candidateWt;
+                branchName = candidateBranch;
+            }
+        }
         let command = "claude";
         let args = ["-p"];
         const shell = process.platform === "win32";
         if (runner === "codex") {
             command = "codex";
             args = ["exec", "-"];
-        } else if (runner === "agy") {
-            const locator = process.platform === "win32" ? "where" : "which";
-            let hasAgy = false;
-            let hasGemini = false;
-            try {
-                execFileSync(locator, ["agy"], {
-                    stdio: "ignore",
-                    timeout: 2500,
-                    env: { ...process.env, PATH: enrichedPath },
-                });
-                hasAgy = true;
-            } catch {
-                try {
-                    execFileSync(locator, ["gemini"], {
-                        stdio: "ignore",
-                        timeout: 2500,
-                        env: { ...process.env, PATH: enrichedPath },
-                    });
-                    hasGemini = true;
-                } catch {
-                    // neither installed
-                }
-            }
+        }
+        else if (runner === "agy") {
+            const hasAgy = Boolean(resolveLocalBinary("agy", enrichedPath));
+            const hasGemini = Boolean(resolveLocalBinary("gemini", enrichedPath));
             command = hasAgy ? "agy" : hasGemini ? "gemini" : "agy";
             args = ["-p"];
         }
         if (model) {
             args.push("--model", model);
         }
-
         const state = {
             status: "running",
             exitCode: null,
             finishedAt: null,
-            logs: [{ ts: new Date().toISOString(), stream: "system", text: `桥接端安全启动 ${runner} (stdin 管道)` }],
+            repoRoot: canonicalRoot,
+            workingDir,
+            worktreePath,
+            branchName,
+            changedFiles: [],
+            logs: [
+                {
+                    ts: new Date().toISOString(),
+                    stream: "system",
+                    text: `在你的电脑 (${os.hostname()}) 启动 ${command}，目录：${workingDir}${branchName ? ` (隔离分支 ${branchName})` : ""}`,
+                },
+            ],
             child: null,
         };
         const pushLog = (stream, text) => {
             for (const line of String(text).split(/\r?\n/)) {
-                if (!line) continue;
+                if (!line)
+                    continue;
                 state.logs.push({ ts: new Date().toISOString(), stream, text: line.slice(0, 1500) });
-                if (state.logs.length > 250) state.logs.shift();
+                if (state.logs.length > 250)
+                    state.logs.shift();
             }
         };
         const child = spawn(command, args, {
-            cwd: canonicalRoot,
+            cwd: workingDir,
             shell,
             detached: process.platform !== "win32",
             stdio: ["pipe", "pipe", "pipe"],
@@ -452,28 +923,59 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             state.finishedAt = new Date().toISOString();
         });
         child.on("close", (code) => {
-            if (state.status === "running") state.status = code === 0 ? "completed" : "failed";
+            if (state.status === "running")
+                state.status = code === 0 ? "completed" : "failed";
             state.exitCode = code ?? 0;
             state.finishedAt = new Date().toISOString();
+            try {
+                const porcelain = safeGitIn(workingDir, ["status", "--porcelain=v1"]) || "";
+                const changed = [];
+                for (const line of porcelain.split(/\r?\n/)) {
+                    if (!line || line.length < 4)
+                        continue;
+                    const fp = line.slice(3).trim().replace(/^"|"$/g, "").replace(/\\/g, "/");
+                    if (fp && !isSensitive(path.basename(fp)))
+                        changed.push(fp);
+                }
+                if (worktreePath && branchName && changed.length > 0) {
+                    safeGitIn(worktreePath, ["add", "-A"]);
+                    safeGitIn(worktreePath, [
+                        "-c",
+                        "user.name=OSpec Bridge",
+                        "-c",
+                        "user.email=bridge@ospec.local",
+                        "commit",
+                        "-m",
+                        `feat(${params.taskCode || "ospec"}): automated changes via ${command}`,
+                    ]);
+                }
+                state.changedFiles = changed;
+            }
+            catch { /* ignore */ }
         });
         activeRunners.set(runnerId, state);
         pruneBridgeRunners();
         return {
             runnerId,
             commandPreview: `${command} ${args.join(" ")} <stdin:${prompt.length} chars>`.slice(0, 120),
-            workingDir: canonicalRoot,
-            worktreePath: null,
-            branchName: null,
+            workingDir,
+            worktreePath,
+            branchName,
         };
     }
-
     function handleRunnerLogs(params) {
         assertRunnerAllowed();
         const rec = activeRunners.get(params.runnerId);
-        if (!rec) return { status: "completed", exitCode: 0, finishedAt: new Date().toISOString(), logs: [] };
-        return { status: rec.status, exitCode: rec.exitCode, finishedAt: rec.finishedAt, logs: rec.logs };
+        if (!rec)
+            return { status: "completed", exitCode: 0, finishedAt: new Date().toISOString(), logs: [], changedFiles: [] };
+        return {
+            status: rec.status,
+            exitCode: rec.exitCode,
+            finishedAt: rec.finishedAt,
+            logs: rec.logs,
+            changedFiles: rec.changedFiles || [],
+        };
     }
-
     function handleRunnerStop(params) {
         assertRunnerAllowed();
         const rec = activeRunners.get(params.runnerId);
@@ -481,50 +983,84 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
             try {
                 if (process.platform === "win32") {
                     execFileSync("taskkill", ["/PID", String(rec.child.pid), "/T", "/F"], { stdio: "ignore" });
-                } else {
+                }
+                else {
                     process.kill(-rec.child.pid, "SIGTERM");
                 }
-            } catch {
-                try { rec.child.kill("SIGTERM"); } catch { /* ignore */ }
+            }
+            catch {
+                try {
+                    rec.child.kill("SIGTERM");
+                }
+                catch { /* ignore */ }
             }
             rec.status = "stopped";
             rec.finishedAt = new Date().toISOString();
         }
         return { stopped: true };
     }
-
+    function handleRunnerCleanupWorktree(params) {
+        assertRunnerAllowed();
+        const rec = activeRunners.get(params.runnerId);
+        const wtPath = (rec && rec.worktreePath) || (params && params.worktreePath);
+        const repoRoot = (rec && rec.repoRoot) || defaultRoot;
+        if (wtPath && fs.existsSync(wtPath)) {
+            safeGitIn(repoRoot, ["worktree", "remove", "--force", wtPath]);
+            safeGitIn(repoRoot, ["worktree", "prune"]);
+            if (fs.existsSync(wtPath)) {
+                try {
+                    fs.rmSync(wtPath, { recursive: true, force: true });
+                }
+                catch { /* ignore */ }
+            }
+        }
+        return { cleaned: true };
+    }
     return {
         dispatch(method, params) {
-            if (method === "files.tree") return handleTree();
-            if (method === "kb.list") return handleKbList();
-            if (method === "files.content") return handleContent(params || {});
-            if (method === "files.raw") return handleRaw(params || {});
-            if (method === "git.diff") return handleGitDiff();
-            if (method === "runner.spawn") return handleRunnerSpawn(params || {});
-            if (method === "runner.logs") return handleRunnerLogs(params || {});
-            if (method === "runner.stop") return handleRunnerStop(params || {});
+            if (method === "env.status")
+                return handleEnvStatus();
+            if (method === "env.syncSkills")
+                return handleEnvSyncSkills(params || {});
+            if (method === "fs.browse")
+                return handleFsBrowse(params || {});
+            if (method === "files.tree")
+                return handleTree(params || {});
+            if (method === "kb.list")
+                return handleKbList(params || {});
+            if (method === "files.content")
+                return handleContent(params || {});
+            if (method === "files.save")
+                return handleSaveFile(params || {}, false);
+            if (method === "kb.save")
+                return handleSaveFile(params || {}, true);
+            if (method === "files.raw")
+                return handleRaw(params || {});
+            if (method === "git.diff")
+                return handleGitDiff(params || {});
+            if (method === "git.merge")
+                return handleGitMerge(params || {});
+            if (method === "runner.spawn")
+                return handleRunnerSpawn(params || {});
+            if (method === "runner.logs")
+                return handleRunnerLogs(params || {});
+            if (method === "runner.stop")
+                return handleRunnerStop(params || {});
+            if (method === "runner.cleanupWorktree")
+                return handleRunnerCleanupWorktree(params || {});
             throw new Error(`Unsupported bridge method: ${method}`);
         },
     };
 }
-
-function startBackgroundBridgeLoop({
-    workbenchUrl,
-    token,
-    projectId,
-    projectDir,
-    silent = true,
-    allowRunner = false,
-}) {
+function startBackgroundBridgeLoop({ workbenchUrl, token, projectId = "*", projectDir = os.homedir(), silent = true, allowRunner = false, }) {
     let stopped = false;
     let bridgeId = null;
-    const handlers = createLocalFileHandlers(projectDir, projectId, { allowRunner });
+    const handlers = createLocalFileHandlers(projectDir, projectId || "*", { allowRunner });
     const base = workbenchUrl.replace(/\/+$/, "");
     const headers = {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
     };
-
     async function loop() {
         while (!stopped) {
             try {
@@ -533,9 +1069,10 @@ function startBackgroundBridgeLoop({
                         method: "POST",
                         headers,
                         body: JSON.stringify({
-                            projectId,
+                            projectId: projectId || "*",
                             machineName: os.hostname(),
-                            localPath: path.resolve(projectDir),
+                            platform: getPlatformDisplayName(),
+                            localPath: path.resolve(projectDir || os.homedir()),
                         }),
                     });
                     if (!regRes.ok) {
@@ -545,14 +1082,10 @@ function startBackgroundBridgeLoop({
                     const regJson = await regRes.json();
                     bridgeId = regJson.bridge?.bridgeId || null;
                     if (!silent && bridgeId) {
-                        console.log(`✓ 本机工作区桥接已上线：${bridgeId} (${os.hostname()}) -> ${base}`);
+                        console.log(`✓ 个人开发机桥接已上线：${bridgeId} (${os.hostname()} · ${getPlatformDisplayName()}) -> ${base}`);
                     }
                 }
-
-                const pollRes = await fetch(
-                    `${base}/api/bridge/poll?bridgeId=${encodeURIComponent(bridgeId)}&timeoutMs=20000`,
-                    { headers },
-                );
+                const pollRes = await fetch(`${base}/api/bridge/poll?bridgeId=${encodeURIComponent(bridgeId)}&timeoutMs=20000`, { headers });
                 if (pollRes.status === 404) {
                     bridgeId = null;
                     continue;
@@ -563,13 +1096,14 @@ function startBackgroundBridgeLoop({
                 }
                 const pollJson = await pollRes.json();
                 const req = pollJson.request;
-                if (!req) continue;
-
+                if (!req)
+                    continue;
                 let reply;
                 try {
                     const data = handlers.dispatch(req.method, req.params);
                     reply = { bridgeId, requestId: req.requestId, ok: true, data };
-                } catch (err) {
+                }
+                catch (err) {
                     reply = {
                         bridgeId,
                         requestId: req.requestId,
@@ -582,13 +1116,13 @@ function startBackgroundBridgeLoop({
                     headers,
                     body: JSON.stringify(reply),
                 });
-            } catch {
+            }
+            catch {
                 bridgeId = null;
                 await new Promise((r) => setTimeout(r, 4000));
             }
         }
     }
-
     const promise = loop();
     return {
         stop() {
@@ -597,34 +1131,173 @@ function startBackgroundBridgeLoop({
         promise,
     };
 }
-
+function getPersonalBridgeStatus() {
+    const state = readBridgeState();
+    const alive = isPidAlive(state.pid);
+    return {
+        running: alive,
+        pid: state.pid || null,
+        workbenchUrl: state.workbenchUrl || null,
+        machineName: os.hostname(),
+        platform: getPlatformDisplayName(),
+        allowRunner: Boolean(state.allowRunner),
+        startedAt: state.startedAt || null,
+        logFile: getBridgeLogPath(),
+    };
+}
+function stopPersonalBridgeDaemon() {
+    const state = readBridgeState();
+    if (state.pid && isPidAlive(state.pid)) {
+        try {
+            if (process.platform === "win32") {
+                execFileSync("taskkill", ["/PID", String(state.pid), "/T", "/F"], { stdio: "ignore" });
+            }
+            else {
+                process.kill(state.pid, "SIGTERM");
+            }
+        }
+        catch {
+            try {
+                process.kill(state.pid);
+            }
+            catch { /* ignore */ }
+        }
+    }
+    writeBridgeState({ ...state, running: false, pid: null, stoppedAt: new Date().toISOString() });
+    return { stopped: true, previousPid: state.pid || null };
+}
+function ensurePersonalBridgeDaemon({ workbenchUrl, allowRunner = true }) {
+    const current = readBridgeState();
+    const normalizedUrl = String(workbenchUrl || "").replace(/\/+$/, "");
+    if (current.pid &&
+        isPidAlive(current.pid) &&
+        current.workbenchUrl === normalizedUrl &&
+        Boolean(current.allowRunner) === Boolean(allowRunner)) {
+        return {
+            running: true,
+            reused: true,
+            pid: current.pid,
+            workbenchUrl: normalizedUrl,
+            logFile: getBridgeLogPath(),
+        };
+    }
+    if (current.pid && isPidAlive(current.pid)) {
+        stopPersonalBridgeDaemon();
+    }
+    const cliEntry = path.resolve(__dirname, "..", "cli.js");
+    const logPath = getBridgeLogPath();
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    const outFd = fs.openSync(logPath, "a");
+    const workerArgs = [cliEntry, "bridge", "--daemon-worker", "--url", normalizedUrl];
+    if (allowRunner) {
+        workerArgs.push("--allow-runner");
+    }
+    const child = spawn(process.execPath, workerArgs, {
+        cwd: os.homedir(),
+        detached: true,
+        windowsHide: true,
+        stdio: ["ignore", outFd, outFd],
+        env: { ...process.env },
+    });
+    child.unref();
+    try {
+        fs.closeSync(outFd);
+    }
+    catch { /* ignore */ }
+    const nextState = {
+        running: true,
+        pid: child.pid,
+        workbenchUrl: normalizedUrl,
+        machineName: os.hostname(),
+        platform: getPlatformDisplayName(),
+        allowRunner: Boolean(allowRunner),
+        startedAt: new Date().toISOString(),
+        logFile: logPath,
+    };
+    writeBridgeState(nextState);
+    return { ...nextState, reused: false };
+}
 class BridgeCommand extends BaseCommand {
     async execute(args = []) {
+        const sub = args[0] && !args[0].startsWith("--") ? args[0] : "";
+        const asJson = args.includes("--json");
+        if (sub === "status") {
+            const st = getPersonalBridgeStatus();
+            if (asJson) {
+                console.log(JSON.stringify(st, null, 2));
+            }
+            else if (st.running) {
+                this.success(`个人开发机后台桥接运行中 (PID ${st.pid}) -> ${st.workbenchUrl}`);
+                this.info(`  机器: ${st.machineName} (${st.platform}) · AI 执行授权: ${st.allowRunner ? "已开启" : "只读"}`);
+                this.info(`  日志: ${st.logFile}`);
+            }
+            else {
+                this.info("个人开发机后台桥接未运行（可执行 ospec bridge start 启动）");
+            }
+            return st;
+        }
+        if (sub === "stop" || sub === "down") {
+            const res = stopPersonalBridgeDaemon();
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+            }
+            else {
+                this.success("已停止个人开发机后台桥接守护进程");
+            }
+            return res;
+        }
         let projectDir = process.cwd();
-        let allowRunner = false;
+        let explicitPath = false;
+        let allowRunner = !args.includes("--read-only") && (args.includes("--allow-runner") || sub === "start" || sub === "up" || args.includes("--daemon") || args.includes("--daemon-worker"));
+        let explicitUrl;
         for (let i = 0; i < args.length; i += 1) {
             if (args[i] === "--path" && args[i + 1]) {
                 projectDir = path.resolve(args[i + 1]);
+                explicitPath = true;
                 i += 1;
-            } else if (args[i] === "--allow-runner") {
+            }
+            else if (args[i] === "--url" && args[i + 1]) {
+                explicitUrl = args[i + 1];
+                i += 1;
+            }
+            else if (args[i] === "--allow-runner") {
                 allowRunner = true;
             }
+            else if (args[i] === "--read-only") {
+                allowRunner = false;
+            }
         }
-        const auth = resolveWorkbenchAuth(projectDir);
-        if (!auth.workbenchUrl || !auth.projectId || !auth.token) {
-            throw new Error(
-                "尚未配置工作台连接或 PAT。请先执行：ospec connect <workbench-url> --token <pat>",
-            );
+        const auth = resolveWorkbenchAuth(projectDir, { workbenchUrl: explicitUrl });
+        if (!auth.workbenchUrl || !auth.token) {
+            throw new Error("尚未配对远端工作台账号。请先执行：ospec connect <workbench-url> --member <账号> --password <密码>");
         }
-        this.info(
-            `正在将本机目录 ${projectDir} 桥接到远端工作台 ${auth.workbenchUrl} (${allowRunner ? "已授权远端 AI CLI 执行" : "默认只读安全模式"}) ...`,
-        );
+        if ((sub === "start" || sub === "up" || args.includes("--daemon")) && !args.includes("--daemon-worker")) {
+            const daemon = ensurePersonalBridgeDaemon({
+                workbenchUrl: auth.workbenchUrl,
+                allowRunner,
+            });
+            if (asJson) {
+                console.log(JSON.stringify(daemon, null, 2));
+            }
+            else {
+                this.success(daemon.reused
+                    ? `个人开发机后台桥接已在运行 (PID ${daemon.pid}) -> ${daemon.workbenchUrl}`
+                    : `已启动个人开发机后台常驻桥接 (PID ${daemon.pid}) -> ${daemon.workbenchUrl}`);
+                this.info(`  日志文件: ${daemon.logFile}`);
+            }
+            return daemon;
+        }
+        const effectiveProjectId = explicitPath && auth.projectId ? auth.projectId : (args.includes("--daemon-worker") ? "*" : (auth.projectId || "*"));
+        const effectiveDir = effectiveProjectId === "*" ? os.homedir() : projectDir;
+        if (!args.includes("--daemon-worker")) {
+            this.info(`正在将你的开发机 (${os.hostname()} · ${getPlatformDisplayName()}) 桥接到工作台 ${auth.workbenchUrl} (${allowRunner ? "已授权调用本机 AI CLI" : "只读安全模式"}) ...`);
+        }
         const runner = startBackgroundBridgeLoop({
             workbenchUrl: auth.workbenchUrl,
             token: auth.token,
-            projectId: auth.projectId,
-            projectDir,
-            silent: false,
+            projectId: effectiveProjectId,
+            projectDir: effectiveDir,
+            silent: args.includes("--daemon-worker"),
             allowRunner,
         });
         process.on("SIGINT", () => {
@@ -634,5 +1307,4 @@ class BridgeCommand extends BaseCommand {
         await runner.promise;
     }
 }
-
 exports.BridgeCommand = BridgeCommand;

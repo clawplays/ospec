@@ -31,6 +31,14 @@ AI 会自动执行：`ospec work next` → `ospec work packet` → `ospec kb loc
 将刚才排查出的架构经验整理成一条 Ospec 知识提案提交审核。
 ```
 
+### 4. 存量旧项目（或旧版 OSpec 2.x 扁平 `tasks.md`）零侵入接入与拆单迁移
+
+```text
+请按 ospec-workbench 扫描当前旧项目的真实目录与架构边界写入 ospec kb（architecture 与 rules），保留历史已完成项与验证证据不动，仅针对本次增量需求（或旧 tasks.md 中未完成的 [ ] 缺口）规划阶段流水线与 L1->L2->L3 短平快原子任务（绑定真实 fileRefs 与校验命令），并输出并发波次。
+```
+
+> 完整旧项目四步接入与旧版平滑升级实操详见 **[存量旧项目接入与 OSpec 2.x 平滑升级指南](legacy-migration.zh-CN.md)**。
+
 ---
 
 ## 二、单仓规范工作流提示词（`init / change / goal`）

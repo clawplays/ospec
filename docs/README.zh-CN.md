@@ -25,6 +25,7 @@
 
 <p align="center">
   <a href="deployment.zh-CN.md"><strong>服务器部署与团队接入</strong></a> |
+  <a href="legacy-migration.zh-CN.md"><strong>旧项目接入与 2.x 升级</strong></a> |
   <a href="installation.zh-CN.md">安装说明</a> |
   <a href="skills-installation.zh-CN.md">Skills 安装说明</a> |
   <a href="usage.zh-CN.md">使用说明</a> |
