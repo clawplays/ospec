@@ -1,118 +1,139 @@
-# Usage & CLI Reference
+# Usage & Full CLI / MCP Reference
 
-Ospec provides two seamlessly connected command sets: **Workbench & Multi-Agent Collaboration Commands (`server / connect / plan / work / kb / bridge / mcp`)** and **Repository-Native Spec Commands (`init / change / goal / verify / finalize`)**.
+**English** | [中文](usage.zh-CN.md)
+
+Ospec 3.0 provides a complete **Workbench & Multi-Agent Collaboration CLI (`init / connect / bind / clone / server / bridge / plan / work / kb / mcp / skill / status`)** while maintaining backward compatibility with classic single-repo commands (`change / goal / verify / finalize`). Every command below has been verified end-to-end against real projects.
 
 ---
 
-## 1. Workbench & Multi-Agent Collaboration Commands
-
-### Server Daemon (`ospec server`)
+## 1. Initialization, Project Binding & Remote Git Cloning
 
 ```bash
-ospec server start [--port 3456] [--dir <workbench-path>]   # Start Ospec Web Workbench daemon
-ospec server status [--json]                                # Inspect running PID, port, and URL
-ospec server logs                                           # Tail workbench daemon logs
-ospec server stop                                           # Stop background daemon
-```
+# Initialize Ospec 3.0 4-layer living KB (.ospec/project.json + L0 rules/architecture/routing + L2 module scan + L1 index):
+ospec init [dir] [--name "<ProjectName>"] [--industry <game|saas|erp|miniapp>] [--summary "<Goal>"] [--workbench <url>]
 
-### Project Binding & Multi-Developer Pairing (`ospec connect`)
+# Legacy OSpec 2.x full protocol shell (.skillrc + changes/active + SKILL.index.json):
+ospec init [dir] --legacy
 
-```bash
-# Bind or auto-create a project on local Workbench (writes secret-free .ospec/config.json):
+# Connect / bind existing repo (deduplicates by Git remote or slash-normalized local path; alias: ospec bind):
 ospec connect http://localhost:3456 --name "<ProjectName>" --industry <game|saas|erp|miniapp>
+ospec bind https://ospec.your-team.com --name "<ProjectName>"
 
-# One-command multi-developer pairing across LAN / VPN (writes ~/.ospec/credentials.json):
-ospec connect http://<team-ip>:3456 --member "<NameOrUsername>" [--password "<Password>"] [--role "<Role>"]
+# Pair workstation to your cloud account & start detached personal bridge daemon without creating a project in cwd:
+ospec connect https://ospec.your-team.com --member "<username>" --password "<password>" --host-only
 
-# Check current directory binding & stage brief:
-ospec workbench status [--json]
+# Clone a remote Git repo (auto-detecting local HTTP/HTTPS proxy) & bind to Ospec Workbench in 1 step:
+ospec clone <git-repo-url> [target-dir] [--branch <branch>] [--name "<ProjectName>"] [--industry <game|saas|erp|miniapp>]
+
+# Show live Workbench binding, progress, personal bridge PID, 4-layer KB coverage & collision radar:
+ospec status [dir] [--json]
 ```
 
-### Stage Pipeline, `L1 → L2 → L3` WBS & Wave Planning (`ospec plan`)
+---
+
+## 2. Server Daemon & Personal Workstation Bridge (`ospec server` / `ospec bridge`)
 
 ```bash
-# Preview or atomically compile Spec Markdown into stages, L1-L3 tree, DAG dependencies & manual gates:
+# Pre-bundled Ospec Web Workbench daemon (requires Node.js >= 22.5):
+ospec server start [--port 3456] [--db <sqlite-path>]
+ospec server status [--port 3456] [--json]
+ospec server logs [--lines 40]
+ospec server stop [--port 3456]
+
+# Personal workstation bridge daemon (auto-wakes silently on any ospec command after reboot):
+ospec bridge start [--url <ospec-url>] [--allow-runner | --read-only]
+ospec bridge status [--json]
+ospec bridge stop
+```
+
+---
+
+## 3. 4-Layer Progressive Knowledge Base & Cross-Workflow Migration (`ospec kb`)
+
+```bash
+# 1. Bootstrap 4-layer KB for a zero-KB existing repo or new project (auto-detects stack, test commands & code areas -> 100% coverage):
+ospec kb init [--force] [--no-scan] [--path <dir>] [--json]
+
+# 2. Non-destructive migration from 10 external workflows (CLAUDE.md / AGENTS.md / Cursor .mdc / GEMINI.md / Copilot / Windsurf / OpenSpec / Spec-Kit / ADR / OSpec 2.x):
+ospec kb migrate                                    # Dry-run preview (writes nothing)
+ospec kb migrate --apply [--source cursor,openspec] # Convert & preserve originals + build L1 index
+
+# 3. Inspect 4-layer docs, audit coverage & L0 <=150-line budget, or rebuild L1 catalog/index:
+ospec kb list [--json]
+ospec kb audit [--json]
+ospec kb index [--json]
+
+# 4. Progressive #Lstart-Lend slice retrieval & Docs Obligations check (~90%+ token savings):
+ospec kb locate --file src/core/physics.ts [--limit 5] [--json]
+ospec kb locate --q "idempotent state machine" [--include-archives]
+
+# 5. Read/write individual living docs or propose to shared team KB:
+ospec kb read <rules|architecture|decisions|modules/xxx>
+ospec kb write <name-or-path> (--content "..." | --file <md>)
+ospec kb promote [name] --title "<ProposalTitle>" [--file <md>] [--category "<Category>"]   # alias: propose
+```
+
+---
+
+## 4. Dual-Track Planning (`Change × Goal`), `L1 → L2 → L3` WBS & L3 Archive (`ospec plan`)
+
+```bash
+# 1. Quick Change (creates task + .ospec/changes/<slug>/proposal.md + attaches L2 Docs Obligations):
+ospec plan change "<Title>" [--affects src/a.ts,src/b.ts] [--verify "npm test"] [--priority P0|P1|P2] [--json]
+
+# 2. Full Goal: compile structured Spec Markdown into stages, L1-L3 tasks, DAG edges & manual gates:
 ospec plan spec docs/spec.md --preview
 ospec plan spec docs/spec.md
-
-# Inspect topological execution waves (Wave 1..N) and Critical Path Method (CPM) duration:
 ospec plan waves [--json]
 
-# Batch-create atomic L1-L3 tree from symbolic JSON (key / parentKey / dependsOnKeys):
-ospec plan batch plan.json
+# 3. Batch-create atomic L1-L3 tree from symbolic JSON (key / parentKey / dependsOnKeys):
+ospec plan batch plan-tree.json [--json]
 
-# Create individual stages or hierarchical tasks:
-ospec plan stage "1. Architecture & API Contract" --gate "Schema & OpenAPI Freeze Gate"
-ospec plan task "Order Domain Service" --stage <stageId> --priority P0 --days 3
-ospec plan task "Idempotent Order FSM" --stage <stageId> --parent <parentIdOrCode> --depends <depCode> --days 1.5 --files src/order/fsm.ts,tests/fsm.test.ts
-ospec plan task "Production Cutover Sign-Off" --stage <stageId> --manual-gate --priority P0
+# 4. Create single stage / task or attach deliverable artifacts (supports positional or --name/--title):
+ospec plan stage "1. Architecture & API Contract" --gate "Contract Freeze Gate"
+ospec plan task "Idempotent Order FSM" --stage <stageId> [--level 1|2|3] [--parent <id>] [--depends <id>] [--days 1.5] [--priority P0] [--files src/order/fsm.ts] [--manual-gate]
+ospec plan artifacts <taskCodeOrId> --files src/order/fsm.ts,tests/fsm.test.ts [--status in_review] [--summary "..."]
+
+# 5. Explicit closeout archive to sleeping L3 .ospec/records/*.md + L1 index rebuild:
+ospec plan archive [--track goal|change] [--title "<Milestone>"] [--summary "<Summary>"] [--json]
 ```
 
-### Task Claiming, TaskPacket & Verification Submission (`ospec work`)
+---
+
+## 5. Task Execution, Collision Radar, Decoupled Evaluator & `@-handoff` (`ospec work`)
+
+> Active leases claimed via `claim` or `next` are cached locally in `~/.ospec/active-runs.json` (never polluting Git), so `<runId>` and `--lease` can be omitted on `heartbeat`, `done`, `release`, and `block`!
 
 ```bash
-# Atomically claim the highest-priority ready task (P0 > P1 > P2):
-ospec work next --client claude-code --branch feat/order-fsm --worktree <path>
-
-# List tasks, claim a specific task, or fetch its full TaskPacket (spec slices + rejection notes):
 ospec work list [--claimable] [--status todo] [--json]
-ospec work claim <taskId> --client codex --branch feat/task-102
-ospec work packet <taskId> [--json]
+ospec work next [--client claude-code] [--branch feat/task-01] [--json]
+ospec work claim <taskCodeOrId> [--client codex] [--json]
+ospec work packet <taskCodeOrId> [--json]
+ospec work radar [--json]
 
-# Send heartbeat, submit verification evidence, or report a blocker:
-ospec work heartbeat <runId> --pct 60 --note "Core FSM complete, running unit tests"
-ospec work submit <runId> --summary "Implemented FSM & unit tests" --files src/order/fsm.ts,tests/fsm.test.ts --cmd "pnpm test:0:86 passed"
-ospec work blocker <runId> --title "Sandbox payment cert expired" --severity high
-```
+ospec work heartbeat [--pct 60] [--note "Core FSM complete, running tests"]
+ospec work release [--reason "Releasing back to open pool"]
+ospec work block --reason "Sandbox cert expired" [--severity high|medium|low]
+ospec work done [--cmd "npx tsc --noEmit && npm test"] [--files a.ts,b.ts] [--summary "Tests & L2 docs updated"]
 
-### Living Knowledge, Remote Bridge & MCP Proxy (`ospec kb / bridge / mcp`)
-
-```bash
-# Progressive section-level knowledge lookup (local .ospec/*.md + shared Workbench KB):
-ospec kb locate --q "multi-tenant auth" --file "server/auth.ts"
-
-# Propose reusable engineering knowledge for human review:
-ospec kb propose --title "SQLite WAL concurrency pattern" --category "Architecture" --file ./note.md
-
-# Outbound WebSocket bridge for cross-machine file tree, Git Diff & optional runner execution:
-ospec bridge [--allow-runner]
-
-# Zero-config auto-reconnecting stdio MCP proxy:
-ospec mcp
-```
-
-### Global Skill Sync (`ospec skill`)
-
-```bash
-ospec skill install --all       # Sync ospec-workbench to Codex, Claude Code, Antigravity & Cursor
-ospec skill status --all        # Check installation status across all harnesses
+ospec work evaluate <taskCodeOrId> [--cross] [--runner claude|codex|agy] [--json]
+ospec work handoff <taskCodeOrId> [--out .ospec/handoff.md] [--json]
 ```
 
 ---
 
-## 2. Web UI Member Auth, 4-Tier RBAC & 6 Desktop Themes
+## 6. Hybrid Auto-Reconnecting MCP Proxy (`ospec mcp` · 23 Tools)
 
-- **Member Accounts & 4-Tier RBAC** (*Connection & Settings → Members & Login Auth*):
-  - **`owner`**: Manage members/passwords, toggle team login lock, delete projects, and approve all gates.
-  - **`maintainer`**: Create/manage projects, approve manual gates, merge worktree branches, and edit templates.
-  - **`member`**: Plan tasks, claim work, dispatch local AI runners, submit verification evidence, and comment.
-  - **`viewer`**: Read-only visibility across dashboards, task trees, knowledge docs, and Git Diffs.
-- **6 Desktop Themes**: Switch anytime via the top-left palette icon or `⌘K` (macOS) / `Ctrl+K` (Windows/Linux) across *macOS Light, Warm Sand, Nord Frost, macOS Dark, Midnight Indigo,* and *Emerald Forest*.
+Configure `{"command": "ospec", "args": ["mcp"]}` once in any MCP-capable harness to unlock **23 hybrid tools** (`ospec_status`, `ospec_connect`, `ospec_kb_list`, `ospec_kb_read`, `ospec_kb_write`, `ospec_kb_locate`, `ospec_usage_sync` + all 16 Workbench planning, lease, and knowledge tools).
 
 ---
 
-## 3. Repository-Native Spec Commands (`init / change / goal / verify / finalize`)
+## 7. Global Skill Sync (`ospec skill`) & High-Scale Web UI Controls
 
 ```bash
-ospec init [path] [--lean] [--summary "..."] [--document-language en-US]
-ospec status [path]
-ospec session [path]
-ospec change <change-name> [path]
-ospec goal <goal-name> [path] [--target codex|claude|gemini]
-ospec docs locate --feature <slug> | --affects <path> [--json]
-ospec verify [changes/active/<change>]
-ospec finalize [changes/active/<change>]
-ospec update [path]
+ospec skill install --all       # Sync ospec, ospec-change, ospec-goal & ospec-workbench across Codex, Claude Code, Antigravity & Cursor
+ospec skill status --all        # Read-only sync check across all 4 harnesses (16/16 skills)
 ```
 
-See [loop-engineering.md](loop-engineering.md) for advanced Goal controller and loop options.
+- **2D Infinite Canvas DAG**: Left-click drag anywhere to pan, scroll wheel to zoom around cursor, toggle *Focus Unfinished*, or enter *Fullscreen (`Esc`)*.
+- **High-Scale Bounded Viewport Views**: Toggle *Hide Done* & *Compact Density*; Kanban columns scroll independently inside the viewport (capping historical Done cards to the 8 newest by default); WBS Tree auto-collapses `100% Done` stages; Gates lazy-mount historical diffs on expand.

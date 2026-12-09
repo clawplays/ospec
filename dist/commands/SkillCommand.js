@@ -294,19 +294,38 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
                 this.info((0, subcommandHelp_1.getSkillHelpText)());
                 return;
             }
-            const isAllFlag =
-                action === 'install-all' ||
+            const isAllFlag = action === 'install-all' ||
+                action === 'status-all' ||
                 skillNameOrTargetDir === '--all' ||
                 targetDir === '--all';
             if (isAllFlag) {
-                const chosenSkill =
-                    skillNameOrTargetDir && skillNameOrTargetDir !== '--all'
-                        ? skillNameOrTargetDir
-                        : 'ospec-workbench';
-                for (const p of ['codex', 'claude', 'agy', 'cursor']) {
-                    const result = await this.installSkill(p, chosenSkill, undefined);
-                    this.success(`Installed ospec ${result.providerLabel} skill: ${result.skillName}`);
-                    this.info(`  target: ${result.targetDir}`);
+                const isStatusVerb = action === 'status' || action === 'status-all';
+                const explicitSkill = skillNameOrTargetDir && skillNameOrTargetDir !== '--all'
+                    ? [skillNameOrTargetDir]
+                    : null;
+                const skillsToProcess = explicitSkill || ['ospec', 'ospec-change', 'ospec-goal', 'ospec-workbench'];
+                const providers = ['codex', 'claude', 'agy', 'cursor'];
+                if (isStatusVerb) {
+                    for (const p of providers) {
+                        const statuses = [];
+                        for (const sk of skillsToProcess) {
+                            statuses.push(await this.getInstalledSkillStatus(p, sk, undefined));
+                        }
+                        const label = statuses[0]?.providerLabel || p;
+                        console.log(`\n${label} Skills Status`);
+                        console.log('='.repeat(`${label} Skills Status`.length));
+                        for (const st of statuses) {
+                            console.log(`  [${st.inSync ? '✓ in-sync' : '⚠ out-of-sync'}] ${st.skillName.padEnd(18)} -> ${st.targetDir}`);
+                        }
+                    }
+                    console.log('');
+                    return;
+                }
+                for (const p of providers) {
+                    for (const sk of skillsToProcess) {
+                        const result = await this.installSkill(p, sk, undefined);
+                        this.success(`Installed ospec ${result.providerLabel} skill: ${result.skillName} -> ${result.targetDir}`);
+                    }
                 }
                 return;
             }
@@ -392,9 +411,12 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
         }
     }
     getInstallAction(provider) {
-        if (provider === 'claude') return 'install-claude';
-        if (provider === 'agy') return 'install-agy';
-        if (provider === 'cursor') return 'install-cursor';
+        if (provider === 'claude')
+            return 'install-claude';
+        if (provider === 'agy')
+            return 'install-agy';
+        if (provider === 'cursor')
+            return 'install-cursor';
         return 'install-codex';
     }
     printAuthoringGuide(targetDir) {
@@ -525,12 +547,11 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
         }));
         return {
             provider,
-            providerLabel:
-                provider === 'claude'
-                    ? 'Claude Code'
-                    : provider === 'agy'
-                      ? 'Antigravity'
-                      : provider === 'cursor'
+            providerLabel: provider === 'claude'
+                ? 'Claude Code'
+                : provider === 'agy'
+                    ? 'Antigravity'
+                    : provider === 'cursor'
                         ? 'Cursor'
                         : 'Codex',
             skillName,
@@ -639,13 +660,13 @@ class SkillCommand extends BaseCommand_1.BaseCommand {
         ];
     }
     async buildLegacyAliasPackage(provider, targetDir) {
-        if (provider === 'claude' || provider === 'agy') {
+        if (provider === 'claude') {
             return {
                 targetDir,
                 assets: [
                     {
                         relativePath: 'SKILL.md',
-                        content: this.withClaudeFrontmatter('ospec-cli', 'Legacy compatibility alias for the OSpec skill. Use when existing prompts, automation, or habits still refer to ospec-cli.', this.stripFrontmatter(this.buildCodexLegacyAliasFiles().skillMd)),
+                        content: this.withClaudeFrontmatter('ospec-cli', 'Legacy compatibility alias for the OSpec skill in Claude Code. Use when existing prompts, automation, or habits still refer to ospec-cli.', this.stripFrontmatter(this.buildCodexLegacyAliasFiles().skillMd)),
                     },
                 ],
             };

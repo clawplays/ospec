@@ -21,177 +21,122 @@
   <a href="docs/README.ar.md">العربية</a>
 </p>
 
-**Ospec** (`@clawplays/ospec-cli`, command `ospec`) is a **Spec-Driven AI Collaboration Framework & Local-First R&D Workbench** for both **multi-developer engineering teams** and **one-person AI-orchestrated studios (OPC)**. It pairs a lean repository-native knowledge & spec protocol (`.ospec/*.md`) with a pre-bundled, zero-dependency **Ospec Web Workbench** (`dist/workbench-app/`) — dispatching and coordinating your already-logged-in local AI CLIs (**Claude Code**, **OpenAI Codex**, **Gemini CLI**, **Antigravity**, **Cursor**, **T3 Code**) with **zero LLM API keys** and **zero manual MCP JSON setup**.
+**Ospec** (`@clawplays/ospec-cli`, command `ospec`) is a **Spec-Driven AI Collaboration Framework & Local-First R&D Workbench** for both **multi-developer engineering teams** and **one-person AI-orchestrated studios (OPC)**. It unites a **4-Layer Progressive Living Knowledge Base (`L0 ~ L3`)**, **`Change × Goal` Dual-Track Orchestration**, and a pre-bundled, zero-build **Ospec Web Workbench** (`dist/workbench-app/`) — driving your already-logged-in local AI CLIs (**Claude Code**, **OpenAI Codex**, **Gemini CLI**, **Antigravity**, **Cursor**, **T3 Code**) with **zero LLM API keys** and **zero manual MCP JSON setup**.
 
 <p align="center">
+  <a href="docs/legacy-migration.md"><strong>New Project / Zero-KB Repo / Cross-Workflow Migration</strong></a> |
   <a href="docs/deployment.md"><strong>Server Deployment & Team Setup</strong></a> |
-  <a href="docs/legacy-migration.md"><strong>Existing Project & 2.x Upgrade</strong></a> |
+  <a href="docs/usage.md">Usage & CLI Reference</a> |
   <a href="docs/installation.md">Installation</a> |
   <a href="docs/skills-installation.md">Skills Installation</a> |
-  <a href="docs/usage.md">Usage</a> |
   <a href="docs/prompt-guide.md">Prompt Guide</a> |
   <a href="docs/project-overview.md">Overview</a>
 </p>
 
 ---
 
-## Why Ospec?
+## Why Ospec 3.0?
 
-- **Zero API Keys, Local CLI Reuse** — Ospec never asks you to paste LLM API keys or manually edit MCP JSON tokens. It automatically probes and invokes the authenticated AI CLIs already installed on your machine (`claude`, `codex`, `gemini` / `agy`), and auto-provisions local credentials (`~/.ospec/credentials.json`) on startup.
-- **Spec-to-DAG Wave Engine (`L1 → L2 → L3`)** — Compile structured Markdown specs or atomic symbolic JSON (`key` / `parentKey` / `dependsOnKeys`) directly into multi-stage pipelines, 3-level WBS task trees (`L1` Epic → `L2` Module → `L3` Atomic Leaf), topological parallel execution waves (`Wave 1..N`), critical path duration (CPM), and explicit **Manual Gates**.
-- **Isolated Git Worktree Execution & 1-Click Merge** — Every dispatched AI task runs inside an isolated Git Worktree branch with full `TaskPacket` context (spec slices, upstream deliverables, and previous rejection notes), auto-snapshots uncommitted edits on exit, renders colored unified Git Diff + verification evidence in the Web UI, and supports 1-click merge with safe conflict rollback.
-- **Multi-Developer Team Collaboration & 4-Tier RBAC** — Team members across LAN / VPN pair with a single command (`ospec connect http://<team-ip>:3456 --member "<name>"`). Built-in Member & Login Administration supports optional team password + personal `scrypt`-hashed member passwords, `@username` login, 4-tier RBAC (`owner / maintainer / member / viewer`), and anti-lockout guards.
-- **Traditional `v4.0` 5-Stage Engineering Templates** — Ships with 4 deep traditional SDLC templates (Full-Stack Software Engineering, Enterprise ERP/MIS Implementation, Mobile & Mini-Program Delivery, and Game Engineering Pipeline), each containing **5 standard stages, 15–16 L1–L3 tasks with real DAG dependencies, deliverable `fileRefs`, manual gates, and 2 attached SOP guides**.
-- **6 Desktop Themes & Full macOS / Windows / Linux Support** — Switch instantly across 6 crafted skins (*macOS Light, Warm Sand, Nord Frost, macOS Dark, Midnight Indigo, Emerald Forest*), with native macOS `⌘K` shortcuts, WebKit frosted glass headers, Homebrew/pnpm/bun `PATH` auto-enrichment, and `/private/var` worktree symlink canonicalization.
-- **Classic Repo-Native `ospec change` & `ospec goal` Flows** — Use `ospec init`, `ospec change`, and `ospec goal` directly inside any Git repository for lightweight spec-driven changes or controller-backed goals with living feature documentation.
+- **Zero API Keys · "Whoever Logs In Uses Their Own Workstation"** — Ospec never stores LLM API keys. On a cloud team server, each developer pairs once via `ospec connect`, automatically starting a persistent **personal workstation bridge daemon** (which silently auto-wakes after OS reboots whenever any `ospec` command runs) so Web dispatches route strictly to the logged-in developer's own machine.
+- **4-Layer Progressive Living Knowledge Base (`L0 → L1 → L2 → L3`)**:
+  - Scales cleanly to 500+ docs with **90%+ token savings**: AI loads only concise **L0 Always-Read baselines** (`≤ 150` lines) + `#Lstart-Lend` **L2 Domain Slices** located via the **L1 Living Feature Catalog**, while **L3 Historical Records** sleep at `0 Tokens`.
+  - Editing files bound via `affects:` automatically attaches **`Docs Obligations`**, verified by the decoupled evaluator before sign-off.
+  - **1-Second Zero-KB Repo Bootstrap (`ospec kb init`)**: Auto-detects tech stack, verification commands, and real source modules (`src/*`, `server/*`, etc.) to jump from `0%` to `100%` structural KB coverage instantly.
+  - **Non-Destructive Cross-Workflow KB Migration (`ospec kb migrate`)**: Converts **Claude Code (`CLAUDE.md`), Codex (`AGENTS.md`), Cursor (`.mdc`), GitHub Copilot, Antigravity (`GEMINI.md`), Windsurf/Cline, OpenSpec (`openspec/`), Spec-Kit (`specs/`), ADRs, and OSpec 2.x** into Ospec's 4-layer KB while preserving original files untouched.
+- **2D Infinite Canvas DAG + `Change × Goal` Dual-Track + High-Scale Viewport UI**:
+  - Run `ospec plan change` for fast fixes or `ospec plan spec` to compile stages, `L1 → L2 → L3` task trees, topological execution waves (`Wave 1..N`), CPM critical paths, and Manual Gates.
+  - Explore large task graphs on the **2D Infinite Canvas** (mouse drag-to-pan, cursor-anchored wheel zoom, *Focus Unfinished*, *Fullscreen*) and viewport-fitted Kanban / Stage-Accordion Tree / Paginated Runs views.
+- **Zero-Copy Isolated Worktrees, Collision Radar, Review-to-Rule Evolution & Decoupled Evaluator**:
+  - Isolated `git worktree` sandboxes **zero-copy symlink/junction `node_modules` / `.venv`** (0s install, 0 disk bloat); `ospec work radar` detects concurrent file overlap across developers.
+  - Line-level Git Diff rework comments can be **promoted to `.ospec/rules.md` guardrails in 1 click**; `ospec work evaluate [--cross]` runs independent verification + cross-CLI blind review; `ospec work handoff` exports self-contained `@-handoff` packets.
+- **Zero-Clone Remote Git Browsing & 1-Click Clone (`ospec clone`)** — Browse remote Git trees and 4-layer KBs online without local disk checkout, or clone + bind in one step.
 
 ---
 
-## Install
+## Install & Sync Global Skills
 
 ```bash
 npm install -g @clawplays/ospec-cli
 ospec skill install --all
 ```
 
-Verify installation:
+Verify CLI version and multi-harness skill status (Codex, Claude Code, Antigravity, Cursor):
 
 ```bash
 ospec --version
-ospec --help
+ospec skill status --all
 ```
 
 ---
 
-## Quick Start: Ospec Web Workbench & Multi-Agent Collaboration
+## Quick Start: 3 Common Workflows
 
-### 1. Start the Bundled Ospec Workbench (Zero Build, Zero Config)
+> Full step-by-step walkthrough: **[New Project Setup, Existing Repo Onboarding & Cross-Workflow KB Migration Guide](docs/legacy-migration.md)**
+
+### 1. Start a Brand-New Project (0-to-1)
 
 ```bash
-# Launch the pre-bundled Ospec Web UI + Control Plane daemon on http://localhost:3456
-# (Requires Node.js >= 22.5 for native node:sqlite; persists data in ~/.ospec/data/workbench.db)
-ospec server start
-ospec server status
+ospec server start   # Local daemon on http://localhost:3456 (skip if connecting to a team cloud server)
+
+mkdir my-app && cd my-app && git init
+ospec init . --name "NextGen SaaS" --industry saas --workbench http://localhost:3456
+
+# Dual-Track: Quick Change vs Multi-Wave Goal Spec
+ospec plan change "Add healthcheck endpoint" --affects src/api/health.ts --verify "npm test"
+# Or:
+ospec plan spec docs/spec.md && ospec plan waves
 ```
 
-### 2. Connect a Project (Single Machine or Multi-Developer Team)
+### 2. Onboard an Existing Project (Even with ZERO Knowledge Base)
 
 ```bash
-# Single-machine local project binding (writes secret-free .ospec/config.json):
-ospec connect http://localhost:3456 --name "MyProject" --industry saas
+# Option A: Existing local folder (writes only secret-free .ospec/project.json)
+cd /path/to/existing-repo
+ospec connect https://ospec.your-company.com --member "<username>" --password "<password>" --name "Order Core" --industry erp
 
-# Multi-developer LAN / intranet pairing (binds member identity & writes ~/.ospec/credentials.json):
-ospec connect http://192.168.1.10:3456 --member "linzhiyuan" --password "<team-or-personal-password>"
+# Option B: Remote Git URL only — 1-command clone (auto-proxy) + Workbench bind
+ospec clone https://github.com/your-org/existing-repo.git ./existing-repo --branch main --industry erp
+
+# ★ Zero-KB codebase? Auto-scan stack, test scripts & code modules to reach 100% 4-layer KB coverage in 1s:
+ospec kb init
+ospec kb audit
 ```
 
-### 3. Decompose Requirements into `L1 → L2 → L3` Tasks & Parallel Waves
-
-Write a structured Spec Markdown (`0 / 2 / 4` space list indent = `L1 / L2 / L3`) and compile it in one command:
+### 3. Migrate Knowledge from Other AI Workflows (Claude / Cursor / OpenSpec / Spec-Kit / ADR / 2.x)
 
 ```bash
-ospec plan spec docs/spec.md --preview   # Preview stages, L1-L3 hierarchy, waves & critical path
-ospec plan spec docs/spec.md             # Atomically create stages, L1-L3 tree, DAG edges & manual gates
-ospec plan waves                         # Inspect topological waves (Wave 1..N) & CPM critical path
-```
-
-### 4. Claim & Execute Tasks from Any AI Client or Web UI
-
-- **From Web UI (`http://localhost:3456`)**: Dispatch single tasks or entire ready waves directly to local Claude Code / Codex / Gemini CLI in isolated Git Worktrees, watch live SSE logs, review colored Git Diffs, approve manual gates, and merge branches in one click.
-- **From CLI / AI Agent (`ospec-workbench` skill)**:
-  ```bash
-  ospec work next --client claude-code --branch feat/task-101
-  ospec work packet <taskId>
-  ospec work submit <runId> --summary "Implemented & verified" --cmd "pnpm test:0:86 passed"
-  ```
-
-### 5. Deploy Workbench to a Cloud / Intranet Server & Onboard Teammates
-
-Ospec Workbench can be deployed centrally on any Linux server or Docker host (**no GPU or LLM API keys needed on the server**), while teammates run their own local AI CLIs:
-
-1. **On the Server (`npm` 2-Command Start or `Docker Compose` — Zero Build Needed)**:
-   ```bash
-   # Option A: Direct Node.js (>= 22.5) daemon via npm:
-   npm install -g @clawplays/ospec-cli
-   ospec server start --port 3456 --db /var/lib/ospec/workbench.db
-
-   # Option B: Docker Compose from this repository:
-   docker compose up -d --build
-   ```
-   Then open `https://ospec.your-company.com` → **Connection & Settings → Members & Login Auth** to enable password protection and create member accounts (`owner / maintainer / member / viewer`).
-2. **On Each Teammate's Computer (3 commands to install CLI + Global Skill + Connect)**:
-   ```bash
-   npm install -g @clawplays/ospec-cli
-   ospec skill install --all
-   ospec connect https://ospec.your-company.com --member "<username>" --password "<password>" --name "<Project>" --industry saas
-   ```
-   *(Optional)* Run `ospec bridge` in the project directory so the remote server can view local file trees and colored Git Diffs without requiring a public IP. Full Nginx/Caddy/systemd guide: **[docs/deployment.md](docs/deployment.md)**.
-
----
-
-## Quick Start: Repository-Native `ospec init` / `change` / `goal`
-
-For pure repository-native spec-driven workflows without starting the Web Workbench:
-
-### 1. Initialize Project Knowledge & Protocol Shell
-
-```bash
-ospec init .
-# Or lean living knowledge base (.ospec/*.md) without boilerplate:
-ospec init . --lean
-```
-
-### 2. Advance a Fast Change or Full Goal
-
-```bash
-# Everyday lightweight flow (proposal -> tasks -> implement -> verify -> review):
-ospec change feat-billing-export .
-
-# Full controller-backed Goal flow (design -> plan -> task-graph -> parallel workers -> independent reviews):
-ospec goal overhaul-checkout .
-```
-
-### 3. Verify & Archive After Acceptance
-
-```bash
-ospec verify changes/active/<change-name>
-ospec finalize changes/active/<change-name>
+cd /path/to/existing-repo
+ospec kb migrate            # 1. Dry-run preview of detected workflows & L0/L2/L3 mappings
+ospec kb migrate --apply    # 2. Apply non-destructive migration (preserves originals & builds L1 index)
+ospec kb locate --file src/core/engine.ts
 ```
 
 ---
 
-## Core Architecture & Feature Highlights
+## Daily Execution, Evaluation & Archive Cheat Sheet
 
-| Capability | Description |
-| :--- | :--- |
-| **Local CLI Engine Hub** | Auto-detects `claude`, `codex`, `gemini` (`agy` fallback), and `ospec` on host `PATH` (including macOS Homebrew/pnpm/bun paths) with zero API keys. |
-| **3-Level WBS & Wave Engine** | `L1` (Epic) → `L2` (Subsystem) → `L3` (Atomic Worktree Leaf) with topological wave scheduling, CPM critical path, and batch auto-unblocking. |
-| **4 Built-In `v4.0` SDLC Templates** | 5-stage / 15–16-task traditional engineering blueprints for **Full-Stack SaaS**, **Enterprise ERP/OA**, **Mobile & Mini-Program**, and **Game Engineering**. |
-| **Member Accounts & 4-Tier RBAC** | Toggleable Web UI password auth, `scrypt` personal passwords, `@username` accounts, `owner / maintainer / member / viewer` guards, and lockout prevention. |
-| **6 Crafted Desktop Themes** | `light` (macOS Light), `warm` (Warm Sand), `nord` (Nord Frost), `dark` (macOS Dark), `graphite` (Midnight Indigo), `forest` (Emerald Forest). |
-| **Living Knowledge & Repo Hygiene** | Section-level hybrid retrieval (`ospec kb locate` / `ospec docs locate`), AI knowledge proposal review queue, and strict anti-bloat artifact policies. |
+```bash
+ospec work next --client claude-code              # Claim highest-priority (P0>P1>P2) ready task
+ospec work radar                                  # Check live multi-developer file collision radar
+ospec work heartbeat --pct 60 --note "Core done"  # Renew active lease & report progress
+ospec work done --cmd "npm test" --summary "Pass" # Submit changed files & verification evidence
+ospec work evaluate <taskCode> [--cross]          # Independent rules + Docs Obligations + blind review
+ospec work handoff <taskCode> --out handoff.md    # Export cross-client / cross-member @-handoff packet
+ospec plan archive --track goal --title "v1.0"    # Archive completed tasks to L3 .ospec/records/
+```
 
 ---
 
 ## Documentation
 
-- [Server Deployment & Team CLI/Skill Onboarding](docs/deployment.md) · [中文服务器部署与团队接入指南](docs/deployment.zh-CN.md)
+- **[New Project Setup, Existing Repo Onboarding & Cross-Workflow KB Migration](docs/legacy-migration.md)** · [中文新旧项目与知识库迁移指南](docs/legacy-migration.zh-CN.md)
+- **[Server Deployment & Team CLI/Skill Onboarding](docs/deployment.md)** · [中文服务器部署与团队接入指南](docs/deployment.zh-CN.md)
+- **[Usage & Full CLI / MCP Reference](docs/usage.md)** · [中文使用说明与全命令手册](docs/usage.zh-CN.md)
 - [Installation Guide](docs/installation.md) · [中文安装说明](docs/installation.zh-CN.md)
-- [Usage & CLI Reference](docs/usage.md) · [中文使用说明](docs/usage.zh-CN.md)
-- [Project Overview & Architecture](docs/project-overview.md) · [中文项目介绍](docs/project-overview.zh-CN.md)
 - [Skills Installation](docs/skills-installation.md) · [中文 Skills 安装说明](docs/skills-installation.zh-CN.md)
 - [Prompt Guide](docs/prompt-guide.md) · [中文提示词指南](docs/prompt-guide.zh-CN.md)
+- [Project Overview & Architecture](docs/project-overview.md) · [中文项目介绍](docs/project-overview.zh-CN.md)
 - [Loop Engineering Reference](docs/loop-engineering.md)
-
-## Repository Structure
-
-```text
-dist/                       Compiled Ospec CLI runtime & pre-bundled Web Workbench (dist/workbench-app/)
-assets/                     Managed protocol assets and multi-harness global skills (ospec-workbench, ospec, ospec-change, ospec-goal)
-docs/                       Multilingual documentation (English, 中文, 日本語, العربية)
-releases/                   Structured release notes metadata
-scripts/                    Installation, release validation, and smoke-test scripts
-Dockerfile / docker-compose.yml  Zero-build production container deployment for Ospec Workbench
-```
 
 ## License
 

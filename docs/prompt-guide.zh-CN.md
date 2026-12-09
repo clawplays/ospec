@@ -1,68 +1,53 @@
-# 提示词指南
+# 提示词指南（新开项目 / 存量接入 / 跨工作流迁移 / 拆单执行）
 
-给 AI 助手发送 Ospec 指令时只需表达业务意图，已安装的 `ospec-workbench` / `ospec` 技能会自动展开拆单层级、波次依赖与验证闭环规则。
+[English](prompt-guide.md) | **中文**
 
----
-
-## 一、Ospec 协同工作台常用提示词
-
-### 1. 连接工作台并将需求拆解为 `L1 → L2 → L3` 任务树与并发波次
-
-```text
-连接本机 Ospec 工作台，把当前需求按阶段流水线拆解为 L1 -> L2 -> L3 三级任务树，配置真实前置依赖与关键手动门禁，并输出并发执行波次。
-```
-
-AI 会自动执行：
-1. 检查 `ospec server status` 与 `ospec workbench status`（未绑定则执行 `ospec connect`）；
-2. 生成结构化 Spec Markdown 或符号键 JSON，划分 2~5 个清晰阶段，`L3` 叶节点细化到单 Git Worktree 一次可开发并自测通过的粒度，附带关联路径 `fileRefs`；
-3. 调用 `ospec plan spec` 原子入库并运行 `ospec plan waves` 校验并发波次与关键路径。
-
-### 2. 自动抢单并在独立分支完成开发与提交验收
-
-```text
-从 Ospec 抢单池认领下一个最高优先级的待办任务，读取 TaskPacket 规范与前置上下文，完成代码实现与测试验证后提交回写。
-```
-
-AI 会自动执行：`ospec work next` → `ospec work packet` → `ospec kb locate` → 编码与运行测试命令 → `ospec work submit`（携带变更文件清单与测试退出码证据）。
-
-### 3. 沉淀踩坑经验至团队知识库
-
-```text
-将刚才排查出的架构经验整理成一条 Ospec 知识提案提交审核。
-```
-
-### 4. 存量旧项目（或旧版 OSpec 2.x 扁平 `tasks.md`）零侵入接入与拆单迁移
-
-```text
-请按 ospec-workbench 扫描当前旧项目的真实目录与架构边界写入 ospec kb（architecture 与 rules），保留历史已完成项与验证证据不动，仅针对本次增量需求（或旧 tasks.md 中未完成的 [ ] 缺口）规划阶段流水线与 L1->L2->L3 短平快原子任务（绑定真实 fileRefs 与校验命令），并输出并发波次。
-```
-
-> 完整旧项目四步接入与旧版平滑升级实操详见 **[存量旧项目接入与 OSpec 2.x 平滑升级指南](legacy-migration.zh-CN.md)**。
+给 AI 助手（Claude Code / Codex / Antigravity / Gemini CLI / Cursor / T3 Code）发送指令时只需直接表达业务意图，已安装的 `ospec-workbench` / `ospec` 全局技能会自动展开四层知识检索、三级拆单、隔离并发与验证闭环。
 
 ---
 
-## 二、单仓规范工作流提示词（`init / change / goal`）
-
-### 1. 初始化仓库规范层
+## 一、新开项目（从 0 到 1 立项）提示词
 
 ```text
-使用 /ospec 初始化这个项目。
+我们要新开一个【填写项目名称与类型，例如：Three.js 3D 竞速游戏 / 多租户 SaaS 平台】。请用 ospec 初始化四层活知识库并绑定工作台，将首期目标编写为结构化 Spec Markdown，按阶段流水线编译为 L1 -> L2 -> L3 三级任务树（配置真实 fileRefs 与关键手动门禁），并运行 ospec plan waves 输出并发波次。
 ```
 
-### 2. 推进日常轻量需求或缺陷修复
+AI 会自动执行：`ospec init` / `ospec connect` → `ospec kb init` → 编写 `docs/spec.md` → `ospec plan spec docs/spec.md` → `ospec plan waves`。
+
+---
+
+## 二、存量项目（没有任何知识库）一键接入提示词
 
 ```text
-使用 /ospec-change 为这个需求创建并推进一个 change。
+这是一个没有任何知识文档的存量项目。请先执行 ospec connect 关联工作台，再运行 ospec kb init 自动扫描技术栈、测试命令与源码模块生成四层知识库骨架；接着阅读核心入口代码，把不可破坏的历史接口兼容约定与业务红线补充到 .ospec/rules.md 和 .ospec/modules/*.md 并执行 ospec kb index。不要录入历史已完成的老功能，只针对我们接下来的【填写本次新需求/重构目标】拆解 L1->L2->L3 增量任务。
 ```
 
-### 3. 推进跨模块复杂目标（含独立规划审查与并行子代理）
+---
+
+## 三、从其他工作流（Claude / Cursor / OpenSpec / Spec-Kit / ADR / 2.x）迁移知识库提示词
 
 ```text
-使用 /ospec-goal 为这个需求创建并推进一个完整 goal，直到测试通过并准备好归档。
+请在这个项目运行 ospec kb migrate 预览现有的外部工作流规则与规范文件，确认无误后执行 ospec kb migrate --apply 无损迁移至 Ospec 四层活知识库（保留原文件不删），随后运行 ospec kb audit 确认代码模块覆盖率达到 100%。
 ```
 
-### 4. 验收通过后归档
+---
+
+## 四、日常开发双轨（轻量 Change vs 多波次 Goal）与跨端接力提示词
+
+### 1. 轻量 `Change`（单点修复 / 小特性闭环）
 
 ```text
-使用 /ospec 归档这个已验收通过的 change。
+用 ospec plan change 为【填写小需求或 Bug】建单并标注受影响文件，按需检索命中知识切片完成编码与测试，履行 Docs Obligations 更新对应 L2 模块文档，执行 ospec work done 与 ospec work evaluate 独立验收，通过后归档。
+```
+
+### 2. 自动抢单、冲突雷达检查与提交验收
+
+```text
+先运行 ospec work radar 检查并发文件冲突，再从 Ospec 抢单池认领下一个最高优先级待办任务（ospec work next），按 TaskPacket 与 ospec kb locate 切片完成实现和测试验证，同步更新触发的模块文档后执行 ospec work done 提交证据。
+```
+
+### 3. 异构模型独立盲审与跨客户端无缝接力（`@-handoff`）
+
+```text
+对任务 <任务编号> 执行 ospec work evaluate --cross 进行异构 CLI 独立盲审；若需切换客户端继续处理，请导出 ospec work handoff <任务编号> --out .ospec/handoff.md。
 ```

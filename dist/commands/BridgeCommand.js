@@ -16,7 +16,7 @@ const path = require("path");
 const { execFileSync, spawn } = require("child_process");
 const { BaseCommand } = require("./BaseCommand");
 const { getCredentialsPath, resolveWorkbenchAuth } = require("../workbench/config");
-const { auditLocalKbCoverage, locateLocalKbSlices, rebuildLocalLivingIndex, scanLocalFourLayerKb, } = require("../workbench/kb-engine");
+const { auditLocalKbCoverage, bootstrapLocalKb, locateLocalKbSlices, migrateExternalWorkflowKb, rebuildLocalLivingIndex, scanLocalFourLayerKb, } = require("../workbench/kb-engine");
 const IGNORED_DIRS = new Set([
     ".git",
     ".ospec",
@@ -602,6 +602,29 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
         const canonicalRoot = resolveRoot(params);
         const projName = (params && params.projectName) || path.basename(canonicalRoot);
         return rebuildLocalLivingIndex(projectId, projName, canonicalRoot);
+    }
+    function handleKbBootstrap(params) {
+        assertRunnerAllowed();
+        const canonicalRoot = resolveRoot(params);
+        const projName = (params && params.projectName) || path.basename(canonicalRoot);
+        const res = bootstrapLocalKb(projectId, projName, canonicalRoot, {
+            force: Boolean(params && params.force),
+            scanModules: params && params.scanModules === false ? false : true,
+        });
+        const refreshed = scanLocalFourLayerKb(projectId, canonicalRoot);
+        return { ...res, entries: refreshed.entries };
+    }
+    function handleKbMigrate(params) {
+        assertRunnerAllowed();
+        const canonicalRoot = resolveRoot(params);
+        const projName = (params && params.projectName) || path.basename(canonicalRoot);
+        const res = migrateExternalWorkflowKb(projectId, projName, canonicalRoot, {
+            apply: Boolean(params && params.apply),
+            source: params && typeof params.source === "string" ? params.source : "auto",
+            scanModules: params && params.scanModules === false ? false : true,
+        });
+        const refreshed = scanLocalFourLayerKb(projectId, canonicalRoot);
+        return { ...res, entries: refreshed.entries };
     }
     function handleContent(params) {
         const canonicalRoot = resolveRoot(params);
@@ -1385,6 +1408,10 @@ function createLocalFileHandlers(projectDir, projectId, options = {}) {
                 return handleKbAudit(params || {});
             if (method === "kb.reindex")
                 return handleKbReindex(params || {});
+            if (method === "kb.bootstrap")
+                return handleKbBootstrap(params || {});
+            if (method === "kb.migrate")
+                return handleKbMigrate(params || {});
             if (method === "files.content")
                 return handleContent(params || {});
             if (method === "files.save")

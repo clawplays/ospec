@@ -1,3 +1,4 @@
+"use strict";
 const __ospecModuleTag = {};
 void __ospecModuleTag;
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -111,6 +112,9 @@ class WorkbenchClient {
     }
     reportBlocker(runId, payload) {
         return this.request("POST", `/api/gateway/runs/${encodeURIComponent(runId)}/blocker`, payload);
+    }
+    releaseRun(runId, payload) {
+        return this.request("POST", `/api/gateway/runs/${encodeURIComponent(runId)}/release`, payload);
     }
     locateKnowledge(params = {}) {
         const qs = new URLSearchParams();

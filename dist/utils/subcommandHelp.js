@@ -110,44 +110,61 @@ Ospec Server (Detached Background Daemon):
 }
 function getKbHelpText() {
     return `
-Ospec Living Project Knowledge Base (.ospec/*.md + Ospec Shared KB):
-  ospec kb list [--path <dir>] [--json]              - list project living docs (.ospec/rules.md, architecture.md, api.md, decisions.md...)
-  ospec kb read <name> [--path <dir>] [--json]       - read one living doc (e.g. rules, architecture, api, decisions)
-  ospec kb write <name> --content "..." | --file <md>- create or update .ospec/<name>.md on demand
-  ospec kb search --q "<query>" [--json]             - hybrid search across local .ospec/ and Ospec shared KB
-  ospec kb promote <name> --title "..." [--category "..."]
-                                                     - propose a project doc to Ospec global shared knowledge
+Ospec Four-Layer Progressive Living Knowledge Base (L0~L3 + Cross-Workflow Migration):
+  ospec kb init [--force] [--no-scan] [--path <dir>] [--json]
+                                                     - bootstrap L0 (rules/architecture/routing), scan real code areas into L2 (.ospec/modules/*.md) & build L1 index
+  ospec kb migrate [--apply] [--source auto|claude|codex|cursor|agy|windsurf|copilot|openspec|speckit|adr|ospec2]
+                                                     - preview (default) or apply (--apply) non-destructive KB migration from other AI workflows into Ospec 4-layer KB
+  ospec kb list [--path <dir>] [--json]              - list L0/L1/L2/L3 project docs & token budget summary
+  ospec kb index [--path <dir>] [--json]             - rebuild L1 living catalog (docs/project/feature-catalog.md) & inverted index (.ospec/index.json) + sync Workbench
+  ospec kb locate [--file <path>] [--feature <slug>] [--q "<query>"] [--limit N] [--json]
+                                                     - progressive #Lstart-Lend slice retrieval + Docs Obligations check (saves ~90%+ tokens)
+  ospec kb audit [--path <dir>] [--json]             - audit code-area documentation coverage (%) & L0 <=150-line budget health
+  ospec kb read <name-or-path> [--path <dir>]        - read one living doc (e.g. rules, architecture, modules/core-engine)
+  ospec kb write <name-or-path> (--content "..." | --file <md>)
+                                                     - create or update .ospec/<name>.md on demand
+  ospec kb promote [name] --title "..." [--file <md>] [--category "..."]
+                                                     - propose a project doc to Ospec global shared knowledge (alias: propose)
 `;
 }
 function getWorkHelpText() {
     return `
 Ospec Task Execution Commands:
-  ospec work next [--client <type>] [--json]                  - auto-claim & lock highest-priority (P0>P1>P2) unlocked task from open pool
+  ospec work next [--client <type>] [--branch <name>] [--json]- auto-claim & lock highest-priority (P0>P1>P2) unlocked task from open pool
   ospec work list [--claimable] [--status <status>] [--json]  - list project tasks
-  ospec work claim <taskId> [--client <type>] [--json]        - atomically claim a specific task lease
-  ospec work packet <taskId> [--json]                         - fetch redacted self-contained TaskPacket
-  ospec work submit <runId> --lease <token> [--files a.md,b.csv] [--pr <url>] [--note "..."]
-                                                              - submit deliverables & verification evidence
-  ospec work block <runId> --lease <token> --reason "..." [--severity high|medium|low]
-                                                              - report blocker & auto-create project risk
-  ospec work evaluate <taskCodeOrId> [--cross] [--json]       - decoupled independent verification (rules + hygiene + optional cross-model blind review)
+  ospec work claim <taskCodeOrId> [--client <type>] [--json]  - atomically claim a specific task lease
+  ospec work packet <taskCodeOrId> [--json]                   - fetch redacted self-contained TaskPacket (with L0/L2 KB slices & obligations)
+  ospec work heartbeat [runId] [--lease <token>] [--pct 0-100] [--note "..."]
+                                                              - renew lease & report execution progress
+  ospec work done [runId] [--lease <token>] [--cmd "<test-cmd>"] [--files a.ts,b.ts] [--note "..."]
+                                                              - submit deliverables & verification evidence (alias: submit)
+  ospec work release [runId] [--lease <token>] [--reason "..."]
+                                                              - release active lease back to open todo pool
+  ospec work block [runId] [--lease <token>] --reason "..." [--severity high|medium|low]
+                                                              - report blocker & auto-create project risk (alias: blocker)
+  ospec work evaluate <taskCodeOrId> [--cross] [--json]       - decoupled independent verification (rules + Docs Obligations + hygiene + blind review)
   ospec work handoff <taskCodeOrId> [--out <file.md>] [--json]- generate @-handoff cross-client / cross-member context packet
   ospec work radar [--json]                                   - check live multi-developer / multi-wave file collision radar
 `;
 }
 function getPlan3HelpText() {
     return `
-Ospec Stage & L1->L2->L3 Task Decomposition Commands:
-  ospec plan stage --name "<阶段名>" [--gate "<门禁名>"] [--status active|pending] [--json]
-                                                              - create a stage pipeline node on Ospec
+Ospec Stage, Dual-Track (Change / Goal) & L1->L2->L3 Decomposition Commands:
+  ospec plan change "<title>" [--affects a.ts,b.ts] [--verify "<cmd>"] [--priority P0|P1|P2] [--json]
+                                                              - create lightweight Quick Change task + proposal + auto-attach Docs Obligations
   ospec plan spec <spec.md> [--preview] [--auto-chain] [--assign-defaults] [--json]
-                                                              - compile Markdown Spec (## Stage + 0/2/4-space L1/L2/L3 + [P0] [1.5d] [dep:1] [手动门禁] \`fileRefs\`)
-  ospec plan task --stage <id> --title "<任务名>" [--level 1|2|3] [--parent <taskId>] [--depends <id1,id2>]
-                  [--days <n>] [--priority P0|P1|P2] [--manual-gate] [--files a.md,b.csv] [--desc "<验收标准>"] [--json]
-                                                              - create single task or atomic L1->L2->L3 tree via --json-file <tree.json> (key/parentKey/dependsOnKeys)
+                                                              - compile Goal Spec/PRD (## Stage + 0/2/4-space L1/L2/L3 + [P0] [1.5d] [dep:1] [手动门禁] \`fileRefs\` @files(...))
+  ospec plan stage "<阶段名>" [--gate "<门禁名>"] [--status active|pending] [--json]
+                                                              - create a stage pipeline node on Ospec
+  ospec plan task "<任务名>" --stage <id> [--level 1|2|3] [--parent <taskId>] [--depends <id1,id2>]
+                  [--days <n>] [--priority P0|P1|P2] [--manual-gate] [--files a.ts,b.ts] [--desc "<验收标准>"] [--json]
+                                                              - create single task or atomic L1->L2->L3 tree
+  ospec plan batch <tree.json> [--json]                       - batch-create atomic L1->L2->L3 DAG tree (key/parentKey/dependsOnKeys)
   ospec plan waves [--json]                                   - view topological concurrent Waves & Critical Path (CPM)
-  ospec plan artifacts <taskId> --files a.md,b.csv [--status in_progress|in_review|done] [--summary "..."]
+  ospec plan artifacts <taskCodeOrId> --files a.ts,b.ts [--status in_progress|in_review|done] [--summary "..."]
                                                               - attach real local fileRefs & update progress
+  ospec plan archive [--track goal|change] [--title "..."] [--summary "..."] [--json]
+                                                              - archive completed Change/Goal tasks into sleeping L3 .ospec/records/ & refresh L1 index
 
 Decomposition Rules (L1 -> L2 -> L3):
   - L1 (2~5d): Core module/epic per stage. Never leave complex work as a single flat L1.
@@ -604,11 +621,13 @@ function resolveStdoutContract(args) {
  * `ospec help <topic>` can never diverge from the commands that exist.
  */
 exports.CLI_COMMANDS = [
-    { name: 'init', signature: 'init [dir] [--workbench <url>]', summary: 'Lean Ospec init (.ospec/project.json + rules.md; --legacy for 2.x)', help: getInitHelpText, machineParsedStdout: PROSE },
-    { name: 'connect', signature: 'connect [ospec-url]', summary: 'Pair member & connect repo to Ospec Workbench', help: getConnectHelpText, machineParsedStdout: PROSE },
-    { name: 'plan', signature: 'plan <stage|task|spec|waves|artifacts>', summary: 'Plan stages, L1-L3 tasks, Spec DAG waves & manual gates', help: getPlan3HelpText, machineParsedStdout: PROSE },
-    { name: 'work', signature: 'work <next|list|claim|packet|submit|block|evaluate|handoff|radar>', summary: 'Auto-claim highest priority task, submit/block, independent evaluate, @-handoff & collision radar', help: getWorkHelpText, machineParsedStdout: PROSE },
-    { name: 'kb', signature: 'kb <list|read|write|search|promote>', summary: 'Manage living project knowledge (.ospec/*.md) & hybrid search', help: getKbHelpText, machineParsedStdout: PROSE },
+    { name: 'init', signature: 'init [dir] [--workbench <url>]', summary: 'Initialize 4-layer living KB & project baseline (--legacy for 2.x)', help: getInitHelpText, machineParsedStdout: PROSE },
+    { name: 'connect', signature: 'connect [ospec-url]', summary: 'Pair member, start personal bridge & bind/create project (alias: bind)', help: getConnectHelpText, machineParsedStdout: PROSE },
+    { name: 'bind', signature: 'bind [ospec-url]', summary: 'Alias for connect: onboard existing repository to Ospec Workbench', help: getConnectHelpText, hidden: true, machineParsedStdout: PROSE },
+    { name: 'clone', signature: 'clone <git-url> [dir]', summary: 'Clone remote Git repo (auto-proxy) & bind to Ospec Workbench', help: () => '\nUsage: ospec clone <git-repo-url> [target-dir] [--branch <branch>] [--name <project-name>] [--industry game|saas|erp|miniapp] [--url <ospec-url>]\n', machineParsedStdout: PROSE },
+    { name: 'plan', signature: 'plan <change|spec|stage|task|batch|waves|archive>', summary: 'Dual-track Quick Change / Goal Spec DAG waves, L1-L3 tasks & L3 archive', help: getPlan3HelpText, machineParsedStdout: PROSE },
+    { name: 'work', signature: 'work <next|list|claim|packet|done|release|block|evaluate|handoff|radar>', summary: 'Claim task lease, heartbeat/done/release, independent evaluate, @-handoff & radar', help: getWorkHelpText, machineParsedStdout: PROSE },
+    { name: 'kb', signature: 'kb <init|migrate|list|index|locate|audit|read|write|promote>', summary: '4-layer progressive KB, zero-KB code scan init & cross-workflow KB migration', help: getKbHelpText, machineParsedStdout: PROSE },
     { name: 'mcp', signature: 'mcp [--path <dir>]', summary: 'Zero-config auto-reconnecting Stdio MCP proxy for any AI client', help: () => '\nUsage: ospec mcp [--path <dir>]\n  Configure {"command":"ospec","args":["mcp"]} once in Agy/Claude/Codex/Cursor/T3.\n  Auto-discovers workbench URL & port, auto-starts local server, and bridges remote servers.\n', machineParsedStdout: PROSE },
     { name: 'bridge', signature: 'bridge [start|status|stop] [--path <dir>]', summary: 'Personal workstation daemon & folder bridge to remote Ospec Workbench', help: () => '\nUsage:\n  ospec bridge start [--read-only]   Start detached background personal workstation bridge daemon\n  ospec bridge status [--json]       Check personal workstation bridge daemon status\n  ospec bridge stop                  Stop personal workstation bridge daemon\n  ospec bridge [--path <dir>]        Run foreground bridge for a project or host\n', machineParsedStdout: PROSE },
     { name: 'server', signature: 'server <start|stop|status|logs>', summary: 'Manage detached background Ospec Workbench daemon (default port 3456)', help: getServerHelpText, machineParsedStdout: PROSE },

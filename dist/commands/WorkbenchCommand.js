@@ -105,6 +105,58 @@ function parseCsvList(raw) {
         .map((item) => item.trim())
         .filter(Boolean);
 }
+function getActiveRunsFilePath() {
+    return path.join(os.homedir(), ".ospec", "active-runs.json");
+}
+function saveLocalActiveRun(projectId, runInfo) {
+    if (!projectId || !runInfo.runId || !runInfo.leaseToken)
+        return;
+    try {
+        const p = getActiveRunsFilePath();
+        let all = {};
+        if (fs.existsSync(p)) {
+            try {
+                all = JSON.parse(fs.readFileSync(p, "utf8")) || {};
+            }
+            catch {
+                all = {};
+            }
+        }
+        all[projectId] = { ...runInfo, updatedAt: new Date().toISOString() };
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.writeFileSync(p, JSON.stringify(all, null, 2), "utf8");
+    }
+    catch { /* ignore */ }
+}
+function loadLocalActiveRun(projectId) {
+    if (!projectId)
+        return null;
+    try {
+        const p = getActiveRunsFilePath();
+        if (!fs.existsSync(p))
+            return null;
+        const all = JSON.parse(fs.readFileSync(p, "utf8")) || {};
+        return all[projectId] || null;
+    }
+    catch {
+        return null;
+    }
+}
+function clearLocalActiveRun(projectId, runId) {
+    if (!projectId)
+        return;
+    try {
+        const p = getActiveRunsFilePath();
+        if (!fs.existsSync(p))
+            return;
+        const all = JSON.parse(fs.readFileSync(p, "utf8")) || {};
+        if (all[projectId] && (!runId || all[projectId].runId === runId)) {
+            delete all[projectId];
+            fs.writeFileSync(p, JSON.stringify(all, null, 2), "utf8");
+        }
+    }
+    catch { /* ignore */ }
+}
 function promptLine(question) {
     return new Promise((resolve) => {
         const rl = readline.createInterface({
@@ -446,15 +498,15 @@ class WorkbenchCommand extends BaseCommand {
     async handleStage(args) {
         const sub = args[0];
         if (sub !== "create") {
-            throw new Error('Usage: ospec workbench stage create --name <name> [--gate <title>] [--status active|pending]');
+            throw new Error('Usage: ospec plan stage "<name>" [--gate "<title>"] [--status active|pending]');
         }
-        const { flags } = parseFlags(args.slice(1));
+        const { positionals, flags } = parseFlags(args.slice(1));
         const asJson = Boolean(flags.json);
         const targetDir = path.resolve(typeof flags.path === "string" ? flags.path : process.cwd());
         const { client, projectId } = this.requireBoundContext(targetDir, flags);
-        const name = typeof flags.name === "string" ? flags.name.trim() : "";
+        const name = (typeof flags.name === "string" ? flags.name.trim() : "") || (positionals[0] ? String(positionals[0]).trim() : "");
         if (!name) {
-            throw new Error("stage create requires --name <stage-name>");
+            throw new Error('stage create requires <stage-name> or --name "<stage-name>"');
         }
         const created = await client.createStage(projectId, {
             name,
@@ -509,9 +561,9 @@ class WorkbenchCommand extends BaseCommand {
             }
             else {
                 const stageId = typeof flags.stage === "string" ? flags.stage : "";
-                const title = typeof flags.title === "string" ? flags.title : "";
+                const title = (typeof flags.title === "string" ? flags.title.trim() : "") || (positionals[0] ? String(positionals[0]).trim() : "");
                 if (!stageId || !title) {
-                    throw new Error("task plan requires --stage <stageId> --title <title> (or --json-file <tree.json> / --spec-file <spec.md>)");
+                    throw new Error('task plan requires --stage <stageId> and (<title> or --title "<title>") (or --json-file <tree.json> / --spec-file <spec.md>)');
                 }
                 const parsedLevel = flags.level ? Number(flags.level) : undefined;
                 const parsedDays = flags.days ? Number(flags.days) : undefined;
@@ -594,9 +646,12 @@ class WorkbenchCommand extends BaseCommand {
             const taskId = await resolveTaskCodeOrId(rawTaskId);
             const res = await client.claimTask(taskId, {
                 clientType: typeof flags.client === "string" ? flags.client : "ospec-cli",
-                branchName: detectGitBranch(targetDir),
-                worktreePath: targetDir,
+                branchName: typeof flags.branch === "string" ? flags.branch : detectGitBranch(targetDir),
+                worktreePath: typeof flags.worktree === "string" ? path.resolve(flags.worktree) : targetDir,
             });
+            if (res?.run?.id && res?.run?.leaseToken) {
+                saveLocalActiveRun(projectId, { runId: res.run.id, leaseToken: res.run.leaseToken, taskId });
+            }
             if (asJson) {
                 console.log(JSON.stringify(res, null, 2));
                 return;
@@ -609,9 +664,16 @@ class WorkbenchCommand extends BaseCommand {
                 projectId: typeof flags.project === "string" ? flags.project : projectId,
                 stageId: typeof flags.stage === "string" ? flags.stage : undefined,
                 clientType: typeof flags.client === "string" ? flags.client : "ospec-cli",
-                branchName: detectGitBranch(targetDir),
-                worktreePath: targetDir,
+                branchName: typeof flags.branch === "string" ? flags.branch : detectGitBranch(targetDir),
+                worktreePath: typeof flags.worktree === "string" ? path.resolve(flags.worktree) : targetDir,
             });
+            if (res?.claimed && res?.run?.id && res?.run?.leaseToken) {
+                saveLocalActiveRun(projectId, {
+                    runId: res.run.id,
+                    leaseToken: res.run.leaseToken,
+                    taskId: res.task?.id || res.packet?.task?.id || res.run?.taskId,
+                });
+            }
             if (asJson) {
                 console.log(JSON.stringify(res, null, 2));
                 return;
@@ -634,11 +696,52 @@ class WorkbenchCommand extends BaseCommand {
             console.log(JSON.stringify(res, null, 2));
             return;
         }
-        if (sub === "submit" || sub === "done") {
-            const runId = positionals[0];
-            const leaseToken = typeof flags.lease === "string" ? flags.lease : "";
+        if (sub === "heartbeat") {
+            const saved = loadLocalActiveRun(projectId);
+            const runId = positionals[0] || saved?.runId || "";
+            const leaseToken = (typeof flags.lease === "string" ? flags.lease : "") || saved?.leaseToken || "";
             if (!runId || !leaseToken) {
-                throw new Error("task submit/done requires <runId> --lease <leaseToken>");
+                throw new Error("ospec work heartbeat requires <runId> --lease <leaseToken> (or an active claimed task in this project)");
+            }
+            const pct = flags.pct !== undefined ? Number(flags.pct) : undefined;
+            const noteStr = typeof flags.note === "string" ? flags.note : typeof flags.summary === "string" ? flags.summary : undefined;
+            const res = await client.heartbeatRun(runId, {
+                leaseToken,
+                progressPct: Number.isFinite(pct) ? pct : undefined,
+                progressNote: noteStr,
+            });
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return res;
+            }
+            this.success(`已续租并上报心跳 ${runId}${pct !== undefined ? ` (${pct}%)` : ""}`);
+            return res;
+        }
+        if (sub === "release") {
+            const saved = loadLocalActiveRun(projectId);
+            const runId = positionals[0] || saved?.runId || "";
+            const leaseToken = (typeof flags.lease === "string" ? flags.lease : "") || saved?.leaseToken || "";
+            if (!runId || !leaseToken) {
+                throw new Error("ospec work release requires <runId> --lease <leaseToken> (or an active claimed task in this project)");
+            }
+            const res = await client.releaseRun(runId, {
+                leaseToken,
+                reason: typeof flags.reason === "string" ? flags.reason : typeof flags.note === "string" ? flags.note : undefined,
+            });
+            clearLocalActiveRun(projectId, runId);
+            if (asJson) {
+                console.log(JSON.stringify(res, null, 2));
+                return res;
+            }
+            this.success(`已释放任务租约 ${runId}，任务已退回待办池 (${res.taskStatus || "todo"})`);
+            return res;
+        }
+        if (sub === "submit" || sub === "done") {
+            const saved = loadLocalActiveRun(projectId);
+            const runId = positionals[0] || saved?.runId || "";
+            const leaseToken = (typeof flags.lease === "string" ? flags.lease : "") || saved?.leaseToken || "";
+            if (!runId || !leaseToken) {
+                throw new Error("task submit/done requires <runId> --lease <leaseToken> (or an active claimed task in this project)");
             }
             let fileRefs = parseCsvList(flags.files);
             if (fileRefs.length === 0) {
@@ -660,7 +763,11 @@ class WorkbenchCommand extends BaseCommand {
                 }
             }
             const cmdStr = typeof flags.cmd === "string" ? flags.cmd.trim() : "";
-            const noteStr = typeof flags.note === "string" ? flags.note : undefined;
+            const noteStr = typeof flags.note === "string"
+                ? flags.note
+                : typeof flags.summary === "string"
+                    ? flags.summary
+                    : undefined;
             const evidence = cmdStr
                 ? {
                     commands: [{ command: cmdStr, exitCode: 0 }],
@@ -677,6 +784,7 @@ class WorkbenchCommand extends BaseCommand {
                 evidence,
                 progressNote: noteStr,
             });
+            clearLocalActiveRun(projectId, runId);
             if (asJson) {
                 console.log(JSON.stringify(res, null, 2));
                 return;
@@ -684,18 +792,24 @@ class WorkbenchCommand extends BaseCommand {
             this.success(`已提交任务执行 ${runId}，当前任务状态: ${res.taskStatus}`);
             return;
         }
-        if (sub === "blocker") {
-            const runId = positionals[0];
-            const leaseToken = typeof flags.lease === "string" ? flags.lease : "";
-            const reason = typeof flags.reason === "string" ? flags.reason : "";
+        if (sub === "blocker" || sub === "block") {
+            const saved = loadLocalActiveRun(projectId);
+            const runId = positionals[0] || saved?.runId || "";
+            const leaseToken = (typeof flags.lease === "string" ? flags.lease : "") || saved?.leaseToken || "";
+            const reason = typeof flags.reason === "string"
+                ? flags.reason
+                : typeof flags.title === "string"
+                    ? flags.title
+                    : "";
             if (!runId || !leaseToken || !reason) {
-                throw new Error('task blocker requires <runId> --lease <leaseToken> --reason "..."');
+                throw new Error('task block requires [<runId> --lease <leaseToken>] --reason "..."');
             }
             const res = await client.reportBlocker(runId, {
                 leaseToken,
                 reason,
                 severity: typeof flags.severity === "string" ? flags.severity : "high",
             });
+            clearLocalActiveRun(projectId, runId);
             if (asJson) {
                 console.log(JSON.stringify(res, null, 2));
                 return;
@@ -934,7 +1048,11 @@ class WorkbenchCommand extends BaseCommand {
             const { client, projectId } = this.requireBoundContext(targetDir, flags);
             const title = typeof flags.title === "string" ? flags.title.trim() : "";
             const category = typeof flags.category === "string" ? flags.category.trim() : "经验沉淀";
-            const contentFile = typeof flags["content-file"] === "string" ? flags["content-file"] : "";
+            const contentFile = typeof flags["content-file"] === "string"
+                ? flags["content-file"]
+                : typeof flags.file === "string"
+                    ? flags.file
+                    : "";
             const contentMd = contentFile
                 ? fs.readFileSync(path.resolve(contentFile), "utf8")
                 : typeof flags.content === "string"
@@ -1027,7 +1145,7 @@ class WorkbenchCommand extends BaseCommand {
                 if (!localRebuilt) {
                     const { rebuildLocalLivingIndex } = require("../workbench/kb-engine");
                     const auth = resolveWorkbenchAuth(targetDir);
-                    rebuildLocalLivingIndex(targetDir, auth.projectConfig?.projectName || path.basename(targetDir));
+                    rebuildLocalLivingIndex(auth.projectId || projectId || "local", auth.projectConfig?.projectName || path.basename(targetDir), targetDir);
                     localRebuilt = true;
                 }
             }

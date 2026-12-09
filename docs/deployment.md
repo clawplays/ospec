@@ -136,10 +136,16 @@ Each developer runs **3 commands** on their macOS, Windows, or Linux machine (No
 # 1. Install Ospec CLI globally
 npm install -g @clawplays/ospec-cli
 
-# 2. Install the global ospec-workbench skill across Codex, Claude Code, Antigravity/Gemini & Cursor
+# 2. Install all 4 global Ospec skills across Codex, Claude Code, Antigravity/Gemini & Cursor
 ospec skill install --all
 
-# 3. Pair member identity with the remote server and bind the local project repo
+# 3a. Pair your workstation to your cloud account (even outside any project folder):
+ospec connect https://ospec.your-company.com \
+  --member "alice" \
+  --password "<personal-or-team-password>" \
+  --host-only
+
+# 3b. Or pair + bind a local repository (or use `ospec clone <git-url>` to clone & bind in 1 step):
 cd /path/to/your-project
 ospec connect https://ospec.your-company.com \
   --member "alice" \
@@ -149,16 +155,14 @@ ospec connect https://ospec.your-company.com \
 ```
 
 What happens automatically:
-- Your personal member credential is saved privately to `~/.ospec/credentials.json` on your machine (never committed to Git);
-- A secret-free `.ospec/config.json` is written to the project folder so teammates working on the same repo share the project binding immediately.
+- Your personal member credential is saved privately to `~/.ospec/credentials.json` (never committed to Git);
+- A detached **personal workstation bridge daemon** starts in the background ("whoever logs into the Web UI uses their own computer") and silently auto-wakes after OS reboots whenever any `ospec` command runs;
+- A secret-free `.ospec/project.json` is written to the project folder. For existing brownfield repos with no KB, run `ospec kb init` (1s auto-scan to 100% module coverage); for repos with rules from Claude/Cursor/OpenSpec/Spec-Kit/ADR, run `ospec kb migrate --apply`.
 
-Verify connection & optionally start the outbound bridge:
+Verify status & manage your personal bridge:
 
 ```bash
-ospec workbench status
-
-# Optional: allow the remote Web Workbench to browse local file trees & Git Diffs without a public IP
-ospec bridge
-# Or allow triggering your local authenticated CLIs remotely from the Web UI:
-ospec bridge --allow-runner
+ospec status
+ospec bridge status
+ospec bridge start --read-only   # Optional: restrict remote Web UI to read-only file/diff browsing
 ```

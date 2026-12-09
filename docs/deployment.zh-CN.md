@@ -197,49 +197,54 @@ ospec skill status --all
 
 ### 第 3 步：一行命令实名配对远端服务器并关联本地代码仓
 
-进入本地业务 Git 仓库目录，执行配对与项目绑定命令：
+进入本地业务 Git 仓库目录（或先用 `--host-only` 仅绑定开发机），执行配对命令：
 
 ```bash
-cd /path/to/your-project
+# 方式 A：尚未进入项目目录时，仅把当前开发机绑定到你的云端账号并启动后台常驻桥接：
+ospec connect https://ospec.your-company.com \
+  --member "suwan" \
+  --password "<你的个人密码或团队初始口令>" \
+  --host-only
 
-# 连接远端服务器、验证成员身份并绑定项目：
+# 方式 B：在本地项目目录一次完成「账号配对 + 项目绑定 + 后台个人桥接启动」：
+cd /path/to/your-project
 ospec connect https://ospec.your-company.com \
   --member "suwan" \
   --password "<你的个人密码或团队初始口令>" \
   --name "核心交易系统" \
   --industry saas
+
+# 方式 C：只有远端 Git 地址时，一键克隆（自动识别本机代理）并关联服务器项目：
+ospec clone https://github.com/your-org/core-trade.git ./core-trade --branch main --industry saas
 ```
 
-执行成功后会自动完成两件事：
-1. **私密身份凭据落盘本机**：成员专属访问凭据静默写入成员自己电脑的 `~/.ospec/credentials.json`（权限隔离，绝不污染 Git 仓库）；
-2. **项目非敏感配置落盘仓库**：在项目目录写入不含任何密钥的 `.ospec/config.json`（记录服务器地址与 `projectId`），同项目其他成员拉取代码后只需配对自己的 `--member` 即可直接协作。
+执行成功后会自动完成三件事：
+1. **私密身份凭据落盘本机**：成员专属访问凭据持久化写入成员自己电脑的 `~/.ospec/credentials.json`（权限隔离，绝不污染 Git 仓库）；
+2. **自动启动个人开发机常驻桥接（「谁登录网页，就调用谁的电脑」）**：后台守护进程自动上线，即使电脑关机重启，下次在任意终端或 AI 客户端运行任意 `ospec` 命令（如 `ospec status`、`ospec work next`）也会静默自动唤醒重连；
+3. **项目非敏感配置与四层活知识库初始化**：在项目目录写入无密钥的 `.ospec/project.json`；若是无知识库的存量项目执行 `ospec kb init` 即可 1 秒生成 100% 模块覆盖的四层知识库，若已有其他工作流规则执行 `ospec kb migrate --apply` 即可无损迁入。
 
-验证连通状态：
+验证连通与知识库状态：
 
 ```bash
-ospec workbench status
+ospec status
+ospec bridge status
 ```
 
 ---
 
-## 第四部分：跨机协同日常实操与反向桥接（`ospec bridge`）
+## 第四部分：跨机协同日常实操与常驻桥接管理（`ospec bridge`）
 
 接入完成后，团队即可进入高效协同闭环：
 
-1. **架构师 / 主程拆单排波次**：
-   - 在网页端基于 `v4.0` 五阶段工程模板立项，或在本地让 AI 编写规范后执行 `ospec plan spec docs/spec.md` 一键生成 `L1 → L2 → L3` 任务树与 DAG 波次（`ospec plan waves`）。
-2. **成员多 AI 客户端并发抢单开发**：
-   - 成员在自己的 Claude Code / Codex / Cursor / Antigravity 中直接发送提示词：
-     > 「按 `ospec-workbench` 规范认领下一个最高优先级的待办任务，完成实现并通过单测后提交验收证据。」
-   - AI 会自动执行 `ospec work next`（原子锁单防撞车）→ `ospec work packet`（读取规范切片与历史打回意见）→ 编码自测 → `ospec work submit`（回传变更文件与测试证据到服务器看板）。
-3. **跨网反向安全桥接（`ospec bridge`，免公网 IP）**：
-   - 当服务器部署在云端、而代码仓库在成员本地电脑时，成员可在项目目录运行：
-     ```bash
-     # 默认只读安全桥接（允许云端网页实时浏览本机文件树与彩色 Git Diff）：
-     ospec bridge
-
-     # 可选：允许自己或负责人在网页端直接远程触发本机已登录的 Claude/Codex/Gemini CLI 跑单：
-     ospec bridge --allow-runner
-     ```
-4. **门禁审批与备份容灾**：
-   - 维护者/管理员在网页端查看测试证据与 Git Diff，一键审批 **手动门禁** 解锁下游任务；支持配置飞书 / 钉钉 / 企业微信 / Slack Webhook 实时接收门禁待审推送，并随时通过左下角 **「备份」** 导出完整工作区 JSON 快照。
+1. **架构师 / 主程双轨规划拆单**：
+   - 日常小改动执行 `ospec plan change`；大型里程碑执行 `ospec plan spec docs/spec.md` 一键生成 `L1 → L2 → L3` 任务树与 DAG 波次（`ospec plan waves`），在网页 **2D 无限画布** 审视全局依赖。
+2. **成员多 AI 客户端零拷贝 Worktree 并发开发**：
+   - 成员登录网页点击波次并发派发（直接路由至该登录成员自己的开发机本地 CLI，零拷贝共享 `node_modules`），或在本地 AI 客户端通过 `ospec work next` 原子抢单、`ospec work radar` 检查文件冲突雷达、`ospec work done` 回传证据、`ospec work evaluate [--cross]` 独立盲审。
+3. **个人开发机桥接守护管理（`ospec bridge`）**：
+   ```bash
+   ospec bridge status               # 查看当前后台常驻桥接 PID 与在线状态
+   ospec bridge start --read-only    # 切换为仅允许浏览文件树与 Git Diff 的只读桥接模式
+   ospec bridge stop                 # 手动停止后台桥接守护进程
+   ```
+4. **行级 Diff 规则自进化、门禁审批与备份容灾**：
+   - 维护者在网页端查看彩色 Git Diff，行级打回批注可一键升格为 `.ospec/rules.md` 永久防呆规则；通过后一键合入主分支并解锁手动门禁；支持飞书 / 钉钉 / 企业微信 / Slack Webhook 推送及工作区全量 JSON 快照导出。

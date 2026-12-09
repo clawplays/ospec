@@ -209,6 +209,11 @@ function parseInitCommandArgs(commandArgs) {
             options.legacy = true;
             continue;
         }
+        if (arg === '--lean') {
+            // Lean 4-layer KB is the default in Ospec 3.0; keep --lean accepted for compatibility
+            options.legacy = false;
+            continue;
+        }
         if (!rootDir) {
             rootDir = arg;
             continue;
@@ -583,6 +588,20 @@ async function dispatch(args) {
                 await wbCmd.execute('task', 'plan', ...commandArgs.slice(1));
                 break;
             }
+            if (sub === 'batch') {
+                const fileArg = commandArgs[1];
+                if (!fileArg || fileArg.startsWith('--')) {
+                    throw new Error('Usage: ospec plan batch <plan.json> [--json]');
+                }
+                const wbCmd = new WorkbenchCommand();
+                await wbCmd.execute('task', 'plan', '--json-file', fileArg, ...commandArgs.slice(2));
+                break;
+            }
+            if (sub === 'goal') {
+                const wbCmd = new WorkbenchCommand();
+                await wbCmd.execute('spec', ...commandArgs.slice(1));
+                break;
+            }
             if (sub === 'artifacts') {
                 const wbCmd = new WorkbenchCommand();
                 await wbCmd.execute('task', 'artifacts', ...commandArgs.slice(1));
@@ -751,7 +770,8 @@ async function dispatch(args) {
             await workflowCmd.execute(commandArgs[0] || 'show', ...commandArgs.slice(1));
             break;
         }
-        case 'connect': {
+        case 'connect':
+        case 'bind': {
             const wbCmd = new WorkbenchCommand();
             await wbCmd.connect(commandArgs);
             break;

@@ -10,16 +10,18 @@ Use this root skill as a compact router across both **Ospec Web Workbench multi-
 
 ## Workbench & Multi-Agent Route (`ospec-workbench`)
 
-When the project uses **Ospec Web Workbench** (`.ospec/config.json` is present, or the user mentions Ospec Workbench / task decomposition / multi-developer collaboration / wave planning / claiming tasks):
+When the project uses **Ospec 3.0** (`.ospec/project.json` is present, or the user mentions Ospec Workbench / task decomposition / existing project onboarding / KB migration / wave planning / claiming tasks):
 
 1. Load and follow the `ospec-workbench` skill (`ospec skill install --all`).
-2. **Zero API Keys & Local/Server Pairing**:
-   - Local single-machine daemon: `ospec server start` (`http://localhost:3456`) + `ospec connect http://localhost:3456 --name "<Project>" --industry <game|saas|erp|miniapp>`.
-   - Remote team server pairing: `ospec connect https://<server> --member "<username>" [--password "<password>"]`.
-3. **Stage Pipeline & `L1 → L2 → L3` Decomposition**:
-   - Compile structured Spec Markdown (`ospec plan spec <file>`) or symbolic JSON (`key` / `parentKey` / `dependsOnKeys`) into `L1` Epics, `L2` Subsystems, and `L3` atomic Worktree leaves with `fileRefs`, real DAG dependencies, and explicit Manual Gates (`--manual-gate`).
-   - Verify topological parallel waves and CPM critical path with `ospec plan waves`.
-4. **Execution Loop**: `ospec work next` → `ospec work packet <taskId>` → `ospec kb locate` → isolated Git Worktree implementation & required test verification → `ospec work submit <runId>`.
+2. **Zero API Keys, Local/Cloud Pairing & Zero-KB / Cross-Workflow Onboarding**:
+   - New project or local single-machine daemon: `ospec server start` + `ospec init . --name "<Project>" --industry <game|saas|erp|miniapp> --workbench http://localhost:3456`.
+   - Remote team server pairing (auto-starts persistent personal bridge daemon, auto-waking after reboots): `ospec connect https://<server> --member "<username>" --password "<password>" [--host-only | --name "<Project>"]` (or `ospec clone <git-url>`).
+   - Existing project with **no knowledge base**: run `ospec kb init` to auto-scan tech stack, test commands, and code areas into a 100%-covered 4-layer KB (`L0~L3`).
+   - Existing project with **other workflows' KBs** (`CLAUDE.md`, `AGENTS.md`, Cursor `.mdc`, Copilot, `GEMINI.md`, Windsurf, `openspec/`, Spec-Kit `specs/`, ADRs, OSpec 2.x): preview with `ospec kb migrate` and convert non-destructively with `ospec kb migrate --apply`.
+3. **Dual-Track (`Change × Goal`) & `L1 → L2 → L3` Decomposition**:
+   - Quick Change (`≤ 1d`): `ospec plan change "<title>" --affects <files> --verify "<cmd>"`.
+   - Multi-Wave Goal: compile structured Spec Markdown (`ospec plan spec <file>`) or symbolic JSON (`ospec plan batch <tree.json>`) into `L1` Epics, `L2` Subsystems, and `L3` atomic Worktree leaves with `fileRefs` and Manual Gates (`--manual-gate`), then inspect `ospec plan waves`.
+4. **Execution, Evaluation & L3 Closeout**: `ospec work radar` → `ospec work next` → `ospec kb locate --file <path>` → isolated zero-copy Git Worktree implementation, tests & `Docs Obligations` sync → `ospec work done --cmd "<test>"` → `ospec work evaluate <code > [--cross]` → `ospec plan archive --track <goal|change>`.
 
 ## Default Entry
 

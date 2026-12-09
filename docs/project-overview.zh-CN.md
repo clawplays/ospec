@@ -1,37 +1,24 @@
-# 项目介绍
+# 项目介绍与架构设计
+
+[English](project-overview.md) | **中文**
 
 ## Ospec 是什么
 
-**Ospec**（官方 CLI 包 `@clawplays/ospec-cli`，命令 `ospec`）是一套面向 **AI Coding Agents 与多人工程团队** 的规范驱动（Spec-Driven）研发协同系统。它由相互衔接的两层组成：
+**Ospec**（官方 CLI 包 `@clawplays/ospec-cli`，命令 `ospec`）是一套面向 **AI Coding Agents 与多人工程团队** 的规范驱动（Spec-Driven）研发协同框架与可视化工作台。它由深度融合的三层核心能力组成：
 
-1. **仓库原生规范与活知识层（`.ospec/`）**：把架构约定、关键决策、变更提案与验证证据沉淀在代码仓库内，让不同 AI 助手切换会话也能无缝续接，绝不把核心上下文丢在聊天记录里。
-2. **本地优先可视化协同工作台（`dist/workbench-app/`）**：随 CLI 预打包分发，提供项目总览、传统五阶段 SOP 模板库、`L1 → L2 → L3` 任务树与拓扑波次编排、隔离 Git Worktree 本机 CLI 主动派发、实时彩色 Diff 审查、一键合并、人员管理与四级 RBAC 权限管控。
-
----
-
-## 核心设计原则
-
-1. **零 API Key · 直接调用本机已登录 CLI**：不托管任何大模型密钥，不要求手写 MCP JSON。工作台直接检测并拉起本机 `claude`、`codex`、`gemini` / `agy` 进程，复用开发者已有的本地订阅/登录态。
-2. **结构化拆单（`L1 → L2 → L3`）与 DAG 并发波次**：拒绝扁平笼统的大任务，通过 Markdown 缩进或符号键 JSON 一次性构建 `L1`（主模块）→ `L2`（子系统）→ `L3`（单 Worktree 原子可执行叶节点）及前置依赖，自动编排并发波次（Wave）并计算关键路径（CPM）。
-3. **关键节点人工把关（手动门禁）**：常规编码与单测由 AI 自动流转；立项范围、数据库/接口契约、支付安全与生产上线等高风险节点通过 **手动门禁** 交由负责人审批解锁下游任务。
-4. **多人实名协同与分级权限**：既支持单机零打扰开箱即用，也支持网页端一键开启团队登录鉴权（团队口令 + 个人加密密码 + `owner / maintainer / member / viewer` 四级 RBAC）及跨机一行命令配对。
-5. **跨平台与高审美桌面体验**：内置 6 套精致桌面主题皮肤，原生适配 macOS（`⌘K`、毛玻璃顶栏、Homebrew/pnpm/bun `PATH` 自动发现与 `/private/var` 软链规范化）、Windows 与 Linux。
+1. **四层渐进式仓库活知识库（`L0 必读 → L1 活目录 → L2 按路径切片 → L3 沉睡归档`）**：既支持 `ospec kb init` 1 秒扫描无文档存量代码仓生成 100% 模块绑定基线，也支持 `ospec kb migrate` 从 Claude / Cursor / Copilot / OpenSpec / Spec-Kit / ADR / 2.x 无损迁入；即使增长至 500+ 文档，每次任务也仅按 `#L起-止` 行号注入约 5%~10% Token，并通过 `Docs Obligations` 强制保障代码与文档同步演进。
+2. **`Change × Goal` 双轨编排与零拷贝 Worktree 并发引擎**：日常小改动走 `Change` 极速提案闭环；跨模块里程碑走 `Goal`（Spec Markdown 一键编译阶段流水线、`L1 → L2 → L3` 任务树、拓扑并发波次与 CPM 关键路径），在零拷贝共享 `node_modules` 的隔离 `git worktree` 中并发执行。
+3. **预打包免编译可视化协同工作台（`dist/workbench-app/`）**：提供 **2D 无限画布 DAG**、高密度锁高分栏看板/阶段折叠树、远端 Git 仓库免克隆浏览、并发文件冲突雷达、彩色行级 Diff 打回升格防呆规则、异构 CLI 独立盲审（`Evaluator`）、`@-handoff` 跨端接力、4 套 `v4.0` 五阶段工程模板与四级 RBAC 团队权限。
 
 ---
 
 ## 与主流开源方案对比
 
-| 维度 | Spec Kit / 纯文档流 | Vibe Kanban / 纯看板派单 | **Ospec（CLI + Web 工作台）** |
+| 维度 | 纯文档规范工具 | 纯看板 Worktree 工具 | **Ospec 3.0（CLI + 四层活知识库 + Web 工作台）** |
 | :--- | :--- | :--- | :--- |
-| **规范到任务编译** | 仅生成静态 Markdown | 需手工逐条建卡片 | **Spec Markdown 一键编译为阶段 + L1-L3 任务树 + DAG 波次 + CPM 关键路径** |
-| **执行隔离与代码合入** | 无 Worktree 编排 | 有 Worktree 但缺规范回灌 | **隔离 Git Worktree + TaskPacket 历史打回闭环 + 未提交快照 + 彩色 Diff + 一键合并/冲突回滚** |
-| **密钥与接入成本** | 纯本地文件 | 常需配置 API Key 或复杂 MCP | **零 API Key、免配 MCP JSON，跨机一行 `ospec connect --member` 实名配对** |
-| **工程模板深度** | 无行业模板 | 空看板 | **内置 4 套 `v4.0` 正规传统软件工程五阶段深度模板（15~16 项三级任务 + 双 SOP）** |
-| **团队权限管理** | 依赖 Git 仓库权限 | 多为单人无鉴权 | **内置人员管理、个人加密密码与四级 RBAC（管理员/维护者/协作成员/只读观察）** |
-
----
-
-## 双模式按需使用
-
-- **可视化多项目 / 多人 / 多 AI 波次协同**：启动 `ospec server start`，通过浏览器 `http://localhost:3456` 与 `ospec connect / plan / work` 全流程驱动。
-- **单仓纯命令行规范工作流**：直接使用 `ospec init` → `ospec change`（轻量变更）或 `ospec goal`（多子代理闭环）→ `ospec verify` → `ospec finalize`。
+| **大项目知识库扩展性** | 全量 Markdown 易撑爆上下文 | 无结构化知识层与同步约束 | **L0~L3 四层渐进式切片检索（省 90%+ Token）+ `Docs Obligations` 强制同步** |
+| **无文档老项目 & 跨工作流迁移** | 需手工从零编写大量模板 | 无知识迁移能力 | **`ospec kb init` 1 秒扫描源码达 100% 覆盖；`ospec kb migrate` 无损迁移 10 类外部工作流** |
+| **规范到任务编译与视图** | 静态扁平 `tasks.md` | 需手工逐张建卡 | **Spec 一键编译阶段 + L1-L3 树 + DAG 波次 + 2D 无限画布 + 高密度不刷屏分栏** |
+| **执行隔离与磁盘开销** | 无 Worktree 隔离 | 每个 Worktree 重复安装依赖占盘 | **零拷贝软链/Junction 复用 `node_modules`（0 秒准备、0 磁盘膨胀）+ 实时文件冲突雷达** |
+| **审查与防呆自进化** | 人工改文档 | 仅查看 Diff | **行级 Diff 打回批注一键升格 `.ospec/rules.md` 永久防呆 + 生成/评估分权独立 `Evaluator`** |
+| **云服务器多人协同** | 仅限本地文件 | 常需在服务器填大模型 API Key | **零 API Key ·「谁登录网页就调用谁的电脑」（后台常驻个人桥接 + 重启自动唤醒）+ 四级 RBAC** |

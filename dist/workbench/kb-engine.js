@@ -5,6 +5,8 @@ exports.scanLocalFourLayerKb = scanLocalFourLayerKb;
 exports.locateLocalKbSlices = locateLocalKbSlices;
 exports.auditLocalKbCoverage = auditLocalKbCoverage;
 exports.rebuildLocalLivingIndex = rebuildLocalLivingIndex;
+exports.bootstrapLocalKb = bootstrapLocalKb;
+exports.migrateExternalWorkflowKb = migrateExternalWorkflowKb;
 const fs = require("fs");
 const path = require("path");
 const L0_ALWAYS_MAX_LINES = 150;
@@ -161,11 +163,16 @@ function parseFrontmatter(rawText) {
         bodyStartLine,
     };
 }
-function classifyPath(relRaw) {
+function classifyPath(relRaw, hasOspecRules = false) {
     const rel = normPath(relRaw);
     const l = rel.toLowerCase();
-    if (l === ".ospec/rules.md" || l === ".ospec/for-ai/routing.md" || l === "for-ai/ai-guide.md" || l === ".ospec/for-ai/ai-guide.md" || l === "agents.md" || l === "claude.md" || l === "gemini.md") {
+    if (l === ".ospec/rules.md" || l === ".ospec/for-ai/routing.md" || l === "for-ai/ai-guide.md" || l === ".ospec/for-ai/ai-guide.md") {
         return { layer: "L0_always", readPolicy: "always", category: "rules" };
+    }
+    if (l === "agents.md" || l === "claude.md" || l === "gemini.md") {
+        return hasOspecRules
+            ? { layer: "L2_domain", readPolicy: "on_demand", category: "rules" }
+            : { layer: "L0_always", readPolicy: "always", category: "rules" };
     }
     if (l === ".ospec/architecture.md") {
         return { layer: "L0_always", readPolicy: "always", category: "architecture" };
@@ -324,6 +331,7 @@ function scanLocalFourLayerKb(projectId, canonicalRoot) {
     const hasLivingIndex = fs.existsSync(path.join(ospecDir, "index.json"));
     const hasFeatureCatalog = fs.existsSync(path.join(canonicalRoot, "docs", "project", "feature-catalog.md")) ||
         fs.existsSync(path.join(ospecDir, "feature-catalog.md"));
+    const hasOspecRules = fs.existsSync(path.join(ospecDir, "rules.md"));
     const entries = [];
     const seen = new Set();
     const ingest = (absFile, relRaw, source) => {
@@ -352,7 +360,7 @@ function scanLocalFourLayerKb(projectId, canonicalRoot) {
             return;
         }
         seen.add(rel);
-        const cls = classifyPath(rel);
+        const cls = classifyPath(rel, hasOspecRules);
         const parsed = parseSections(rel, raw);
         const overBudget = cls.layer === "L0_always" && parsed.lineCount > L0_ALWAYS_MAX_LINES;
         entries.push({
@@ -789,5 +797,865 @@ function rebuildLocalLivingIndex(projectId, projectName, canonicalRoot) {
         indexPath: ".ospec/index.json",
         catalogPath: "docs/project/feature-catalog.md",
         entries: refreshed.entries,
+    };
+}
+function detectRepoTechAndCommands(canonicalRoot) {
+    const techStack = [];
+    const verifyCommands = [];
+    let readmeSummary = "";
+    const readmePath = ["README.zh-CN.md", "README.md"].map((n) => path.join(canonicalRoot, n)).find((p) => fs.existsSync(p));
+    if (readmePath) {
+        try {
+            readmeSummary = extractSummary(fs.readFileSync(readmePath, "utf8"), 160);
+        }
+        catch { /* ignore */ }
+    }
+    const pkgPath = path.join(canonicalRoot, "package.json");
+    if (fs.existsSync(pkgPath)) {
+        try {
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+            const pm = fs.existsSync(path.join(canonicalRoot, "pnpm-lock.yaml"))
+                ? "pnpm"
+                : fs.existsSync(path.join(canonicalRoot, "yarn.lock"))
+                    ? "yarn"
+                    : fs.existsSync(path.join(canonicalRoot, "bun.lockb")) || fs.existsSync(path.join(canonicalRoot, "bun.lock"))
+                        ? "bun"
+                        : "npm";
+            const allDeps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+            const knownLibs = [
+                ["typescript", "TypeScript"],
+                ["react", "React"],
+                ["vue", "Vue"],
+                ["next", "Next.js"],
+                ["nuxt", "Nuxt"],
+                ["svelte", "Svelte"],
+                ["three", "Three.js"],
+                ["vite", "Vite"],
+                ["hono", "Hono"],
+                ["express", "Express"],
+                ["@nestjs/core", "NestJS"],
+                ["fastify", "Fastify"],
+                ["tailwindcss", "Tailwind CSS"],
+                ["prisma", "Prisma"],
+                ["drizzle-orm", "Drizzle ORM"],
+                ["vitest", "Vitest"],
+                ["jest", "Jest"],
+                ["@playwright/test", "Playwright"],
+            ];
+            for (const [dep, label] of knownLibs) {
+                if (allDeps[dep])
+                    techStack.push(label);
+            }
+            if (techStack.length === 0)
+                techStack.push("Node.js");
+            const scripts = pkg.scripts || {};
+            const runCmd = (s) => (pm === "npm" ? `npm run ${s}` : `${pm} ${s}`);
+            if (scripts.typecheck)
+                verifyCommands.push(runCmd("typecheck"));
+            else if (fs.existsSync(path.join(canonicalRoot, "tsconfig.json")))
+                verifyCommands.push("npx tsc --noEmit");
+            if (scripts.test)
+                verifyCommands.push(pm === "npm" ? "npm test" : `${pm} test`);
+            else if (allDeps.vitest)
+                verifyCommands.push("npx vitest run");
+            if (scripts.build)
+                verifyCommands.push(runCmd("build"));
+        }
+        catch { /* ignore */ }
+    }
+    if (fs.existsSync(path.join(canonicalRoot, "pyproject.toml")) || fs.existsSync(path.join(canonicalRoot, "requirements.txt"))) {
+        techStack.push("Python");
+        verifyCommands.push("pytest");
+    }
+    if (fs.existsSync(path.join(canonicalRoot, "go.mod"))) {
+        techStack.push("Go");
+        verifyCommands.push("go test ./...");
+    }
+    if (fs.existsSync(path.join(canonicalRoot, "Cargo.toml"))) {
+        techStack.push("Rust");
+        verifyCommands.push("cargo test");
+    }
+    if (fs.existsSync(path.join(canonicalRoot, "pom.xml"))) {
+        techStack.push("Java (Maven)");
+        verifyCommands.push("mvn test");
+    }
+    else if (fs.existsSync(path.join(canonicalRoot, "build.gradle")) || fs.existsSync(path.join(canonicalRoot, "build.gradle.kts"))) {
+        techStack.push("JVM (Gradle)");
+        verifyCommands.push("./gradlew test");
+    }
+    if (fs.existsSync(path.join(canonicalRoot, "ProjectSettings", "ProjectVersion.txt"))) {
+        techStack.push("Unity");
+    }
+    if (fs.existsSync(path.join(canonicalRoot, "project.godot"))) {
+        techStack.push("Godot");
+    }
+    return {
+        techStack: Array.from(new Set(techStack)),
+        verifyCommands: Array.from(new Set(verifyCommands)),
+        readmeSummary,
+    };
+}
+function extractTopSymbolsFromCodeFile(absFile) {
+    let raw = "";
+    try {
+        raw = fs.readFileSync(absFile, "utf8").slice(0, 12000);
+    }
+    catch {
+        return [];
+    }
+    const symbols = [];
+    const patterns = [
+        /export\s+(?:async\s+)?(?:function|class|const|let|interface|type|enum)\s+([A-Za-z0-9_$]{2,48})/g,
+        /^(?:async\s+)?def\s+([A-Za-z0-9_]{2,48})\s*\(/gm,
+        /^class\s+([A-Za-z0-9_]{2,48})\b/gm,
+        /^func\s+(?:\([^)]+\)\s*)?([A-Z][A-Za-z0-9_]{1,48})\s*\(/gm,
+        /^pub\s+(?:async\s+)?(?:fn|struct|enum|trait)\s+([A-Za-z0-9_]{2,48})/gm,
+    ];
+    for (const re of patterns) {
+        let m;
+        while ((m = re.exec(raw)) !== null) {
+            if (!symbols.includes(m[1]))
+                symbols.push(m[1]);
+            if (symbols.length >= 5)
+                return symbols;
+        }
+    }
+    return symbols;
+}
+function listCodeFilesInArea(canonicalRoot, area, maxFiles = 12) {
+    const absArea = path.join(canonicalRoot, ...area.split("/"));
+    if (!fs.existsSync(absArea))
+        return [];
+    const st = fs.statSync(absArea);
+    if (st.isFile())
+        return [area];
+    const results = [];
+    const walk = (dir, relPref, depth) => {
+        if (depth > 3 || results.length >= maxFiles || !fs.existsSync(dir))
+            return;
+        let items;
+        try {
+            items = fs.readdirSync(dir, { withFileTypes: true });
+        }
+        catch {
+            return;
+        }
+        for (const it of items) {
+            if (results.length >= maxFiles)
+                break;
+            if (SKIP_DIRS.has(it.name) || isSensitive(it.name))
+                continue;
+            const full = path.join(dir, it.name);
+            const rel = `${relPref}/${it.name}`;
+            if (it.isDirectory()) {
+                // Only recurse into subdirs if area itself is already a 2-level dir like src/core
+                if (area.includes("/"))
+                    walk(full, rel, depth + 1);
+            }
+            else if (it.isFile() &&
+                /\.(ts|tsx|js|jsx|py|go|rs|java|cs|cpp|vue|svelte|sql)$/i.test(it.name) &&
+                !/\.test\.|\.spec\.|\.d\.ts$/i.test(it.name)) {
+                results.push(rel);
+            }
+        }
+    };
+    walk(absArea, area, 1);
+    return results;
+}
+/**
+ * Zero-KB Existing Project / New Project Bootstrapper (`ospec kb init`):
+ * Automatically inspects real codebase tech stack, test commands, and code areas,
+ * generates L0 baseline (.ospec/rules.md, .ospec/architecture.md, .ospec/for-ai/routing.md),
+ * scaffolds L2 module docs (.ospec/modules/<area>.md) with `affects:` bindings for uncovered code areas,
+ * and builds L1 living catalog & inverted index.
+ */
+function bootstrapLocalKb(projectId, projectName, canonicalRoot, options = {}) {
+    const force = Boolean(options.force);
+    const scanModules = options.scanModules !== false;
+    const beforeAudit = auditLocalKbCoverage(projectId, canonicalRoot);
+    const detected = detectRepoTechAndCommands(canonicalRoot);
+    const createdFiles = [];
+    const skippedFiles = [];
+    const writeIfNeeded = (relPath, content) => {
+        const abs = path.join(canonicalRoot, ...relPath.split("/"));
+        if (fs.existsSync(abs) && !force) {
+            skippedFiles.push(relPath);
+            return false;
+        }
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, content, "utf8");
+        createdFiles.push(relPath);
+        return true;
+    };
+    const verifyBlock = detected.verifyCommands.length > 0
+        ? detected.verifyCommands.map((c) => `- \`${c}\``).join("\n")
+        : "- 提交前请补充并执行本项目的类型检查与自动化测试命令";
+    const rulesMd = [
+        "---",
+        `title: ${projectName} · 研发红线与验证规范`,
+        "status: active",
+        "---",
+        "",
+        `# ${projectName} · 研发红线与验证规范 (L0 必读)`,
+        "",
+        detected.readmeSummary ? `> 项目概述：${detected.readmeSummary}` : "> 通用协同协议已收归全局 MCP / Skill，此处仅保留本项目专属红线（严格控制在 150 行内）。",
+        "",
+        "## 1. 按需渐进式阅读与文档同步铁律",
+        "- 开工前先读取 L0（`rules.md`、`architecture.md`），再通过 `docs/project/feature-catalog.md` 或 `ospec kb locate --file <路径>` 按 `#L起-止` 行段按需读取，严禁全库通读。",
+        "- 修改已绑定 L2 模块文档（`.ospec/modules/*.md`）的源码时，提交验收前必须履行 `Docs Obligations` 同步更新对应章节。",
+        "",
+        "## 2. 强制验证命令与仓库洁净度",
+        verifyBlock,
+        "- 严禁将临时调试脚本、测试截图/录屏（`playwright-report/`、`test-results/`、`coverage/`）或密钥文件提交进 Git 仓库。",
+        "",
+    ].join("\n");
+    writeIfNeeded(".ospec/rules.md", rulesMd);
+    const routingMd = [
+        "---",
+        `title: ${projectName} · AI 双轨工作流路由`,
+        "status: active",
+        "---",
+        "",
+        "# AI 双轨工作流路由 (L0 必读)",
+        "",
+        "- **轻量 Change（单点修复 / 小特性 ≤1d）**：`ospec plan change --title \"...\" --affects <files>` -> 编码与测试 -> 更新触发的 L2 模块文档 -> `ospec work evaluate` -> `ospec plan archive --track change`。",
+        "- **完整 Goal（跨模块特性 / 版本里程碑）**：`ospec plan spec <spec.md>` 编译阶段与 L1→L2→L3 波次 -> 隔离 Worktree 并发领单 -> 行级 Diff 评审与门禁放行 -> `ospec plan archive --track goal`。",
+        "",
+    ].join("\n");
+    writeIfNeeded(".ospec/for-ai/routing.md", routingMd);
+    const areaLines = beforeAudit.areas.length > 0
+        ? beforeAudit.areas.map((a) => `- \`${a.area}\`（${a.fileCount} 个源码文件，示例：${a.sampleFiles.map((f) => `\`${f}\``).join(", ")}）→ 详见 \`${a.suggestedDocPath}\``)
+        : ["- 尚无源码目录，随业务模块落地后执行 `ospec kb init` 自动补齐模块映射。"];
+    const stackLines = detected.techStack.length > 0
+        ? `- **核心技术栈**：${detected.techStack.join(" + ")}`
+        : "- **核心技术栈**：待随工程初始化补充";
+    const archMd = [
+        "---",
+        `title: ${projectName} · 项目架构与模块地图`,
+        "status: active",
+        "---",
+        "",
+        `# ${projectName} · 项目架构与模块地图 (L0 必读)`,
+        "",
+        "## 1. 技术栈基线",
+        stackLines,
+        ...(detected.verifyCommands.length > 0 ? [`- **标准校验链路**：${detected.verifyCommands.map((c) => `\`${c}\``).join(" → ")}`] : []),
+        "",
+        "## 2. 核心代码模块地图（按需跳转 L2 活规范）",
+        ...areaLines,
+        "",
+    ].join("\n");
+    writeIfNeeded(".ospec/architecture.md", archMd);
+    if (scanModules && beforeAudit.areas.length > 0) {
+        for (const areaInfo of beforeAudit.areas) {
+            if (areaInfo.covered && !force)
+                continue;
+            const slug = areaInfo.area.replace(/\//g, "-").toLowerCase();
+            const relDoc = areaInfo.suggestedDocPath || `.ospec/modules/${slug}.md`;
+            const files = listCodeFilesInArea(canonicalRoot, areaInfo.area, 12);
+            const fileBullets = files.map((f) => {
+                const syms = extractTopSymbolsFromCodeFile(path.join(canonicalRoot, ...f.split("/")));
+                return syms.length > 0
+                    ? `- \`${f}\` — 核心导出：${syms.map((s) => `\`${s}\``).join(", ")}`
+                    : `- \`${f}\``;
+            });
+            const modMd = [
+                "---",
+                `title: ${areaInfo.area} 模块规范与边界契约`,
+                `domain: ${slug}`,
+                "status: active",
+                "affects:",
+                `  - ${areaInfo.area}`,
+                "---",
+                "",
+                `# \`${areaInfo.area}\` 模块规范与边界契约 (L2 按需)`,
+                "",
+                `<!-- ospec:feature ${slug} code:${areaInfo.area} -->`,
+                "## 1. 模块职责与源码清单",
+                `- 绑定代码目录：\`${areaInfo.area}\`（共 ${areaInfo.fileCount} 个源码文件）`,
+                ...(fileBullets.length > 0 ? fileBullets : [`- 示例文件：${areaInfo.sampleFiles.map((f) => `\`${f}\``).join(", ")}`]),
+                "",
+                "## 2. 接口契约与变更同步约束",
+                `- 修改 \`${areaInfo.area}\` 下公开接口、核心状态结构或关键业务流程时，必须在提交前同步更新本章说明并跑通验证命令。`,
+                "",
+            ].join("\n");
+            writeIfNeeded(relDoc, modMd);
+        }
+    }
+    const index = rebuildLocalLivingIndex(projectId, projectName, canonicalRoot);
+    const afterAudit = auditLocalKbCoverage(projectId, canonicalRoot);
+    return {
+        projectId,
+        projectName,
+        detectedTechStack: detected.techStack,
+        detectedCommands: detected.verifyCommands,
+        createdFiles,
+        skippedFiles,
+        coverageBefore: beforeAudit.coveragePercent,
+        coverageAfter: afterAudit.coveragePercent,
+        totalCodeAreas: afterAudit.totalCodeAreas,
+        coveredCodeAreas: afterAudit.coveredCodeAreas,
+        index: {
+            indexedDocs: index.indexedDocs,
+            indexedSections: index.indexedSections,
+            catalogRows: index.catalogRows,
+            indexPath: index.indexPath,
+            catalogPath: index.catalogPath,
+        },
+    };
+}
+function globToCodePrefix(rawGlob) {
+    const clean = normPath(String(rawGlob || "").replace(/^['"]|['"]$/g, ""));
+    if (!clean || clean === "*" || clean === "**" || clean === "**/*")
+        return "";
+    const parts = clean.split("/");
+    const keep = [];
+    for (const p of parts) {
+        if (p.includes("*") || p.includes("?") || p.includes("{") || p.includes("["))
+            break;
+        keep.push(p);
+    }
+    return keep.join("/");
+}
+function parseRuleFrontmatter(rawText) {
+    const norm = String(rawText || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+    const m = /^---\n([\s\S]*?)\n---\n?/.exec(norm);
+    if (!m)
+        return { description: "", globs: [], alwaysApply: false, body: norm.trim() };
+    const yaml = m[1];
+    const body = norm.slice(m[0].length).trim();
+    let description = "";
+    let alwaysApply = false;
+    const globs = [];
+    let inList = false;
+    for (const line of yaml.split("\n")) {
+        const t = line.trim();
+        if (!t || t.startsWith("#"))
+            continue;
+        const li = /^-\s+(.+)$/.exec(t);
+        if (li && inList) {
+            const pref = globToCodePrefix(li[1]);
+            if (pref)
+                globs.push(pref);
+            continue;
+        }
+        const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(t);
+        if (!kv) {
+            inList = false;
+            continue;
+        }
+        const k = kv[1].toLowerCase();
+        const v = kv[2].trim();
+        inList = false;
+        if (k === "description" && v)
+            description = v.replace(/^['"]|['"]$/g, "");
+        else if (k === "alwaysapply")
+            alwaysApply = /^true$/i.test(v);
+        else if (k === "globs" || k === "paths" || k === "applyto" || k === "affects") {
+            if (!v) {
+                inList = true;
+            }
+            else {
+                const rawItems = (v.startsWith("[") && v.endsWith("]") ? v.slice(1, -1) : v).split(",");
+                for (const item of rawItems) {
+                    const pref = globToCodePrefix(item);
+                    if (pref)
+                        globs.push(pref);
+                }
+            }
+        }
+    }
+    return {
+        description,
+        globs: Array.from(new Set(globs)),
+        alwaysApply,
+        body,
+    };
+}
+function inferCodeAffectsForDomain(canonicalRoot, domainSlug, markdownBody) {
+    const found = new Set();
+    const slugLower = String(domainSlug || "").toLowerCase();
+    const slugTokens = new Set(slugLower.split(/[-_/]+/).filter(Boolean));
+    if (slugLower) {
+        for (const root of ["src", "server", "shared", "app", "packages", "lib"]) {
+            const abs = path.join(canonicalRoot, root);
+            if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory())
+                continue;
+            try {
+                for (const sub of fs.readdirSync(abs, { withFileTypes: true })) {
+                    const subLower = sub.name.replace(/\.[a-z0-9]+$/i, "").toLowerCase();
+                    if (subLower === slugLower ||
+                        slugTokens.has(subLower) ||
+                        (subLower.length >= 4 && slugLower.includes(subLower)) ||
+                        (slugLower.length >= 4 && subLower.includes(slugLower))) {
+                        found.add(`${root}/${sub.name}`);
+                    }
+                }
+            }
+            catch { /* ignore */ }
+        }
+    }
+    const tickRe = /`([^`\r\n]{3,120})`/g;
+    let m;
+    while ((m = tickRe.exec(String(markdownBody || ""))) !== null) {
+        const cand = normPath(m[1]);
+        if (looksLikeCodePath(cand) && fs.existsSync(path.join(canonicalRoot, ...cand.split("/")))) {
+            found.add(cand);
+        }
+    }
+    return Array.from(found).slice(0, 6);
+}
+/**
+ * Cross-Workflow Knowledge Base Migrator (`ospec kb migrate`):
+ * Detects and non-destructively migrates rules, specs, architecture docs, and archives from:
+ *   - Claude Code (`CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md`)
+ *   - Codex / Universal (`AGENTS.md`, `AGENT.md`)
+ *   - Cursor (`.cursorrules`, `.cursor/rules/*.mdc`, `.cursor/rules/*.md`)
+ *   - Antigravity / Gemini (`GEMINI.md`, `.gemini/GEMINI.md`, `.agent/rules/*.md`, `.agents/rules/*.md`)
+ *   - Windsurf / Cline / Roo (`.windsurfrules`, `.windsurf/rules/*.md`, `.clinerules`, `.roo/rules/*.md`)
+ *   - GitHub Copilot (`.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`)
+ *   - OpenSpec (`openspec/project.md`, `openspec/AGENTS.md`, `openspec/specs/<domain>/spec.md`, `openspec/changes/archive/**`)
+ *   - GitHub Spec-Kit (`.specify/memory/constitution.md`, `specs/<feature>/spec.md`, `specs/<feature>/plan.md`)
+ *   - ADRs (`docs/adr/*.md`, `doc/adr/*.md`, `docs/architecture/decisions/*.md`)
+ *   - Ospec 1.x/2.x (`.ospec/docs/project/*.md`, `.ospec/for-ai/*.md`, `.ospec/docs/api/*.md`, `(.)ospec/changes/archived/**`)
+ */
+function migrateExternalWorkflowKb(projectId, projectName, canonicalRoot, options = {}) {
+    const apply = Boolean(options.apply);
+    const fillUncovered = options.scanModules !== false;
+    const sourceFilterRaw = typeof options.source === "string" && options.source.trim() && options.source !== "auto" && options.source !== "all"
+        ? new Set(options.source.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean))
+        : null;
+    const allowSource = (src) => !sourceFilterRaw || sourceFilterRaw.has(src);
+    const items = [];
+    const globalRuleSnippets = [];
+    const readText = (rel) => {
+        const abs = path.join(canonicalRoot, ...rel.split("/"));
+        if (!fs.existsSync(abs) || !fs.statSync(abs).isFile())
+            return null;
+        try {
+            return fs.readFileSync(abs, "utf8");
+        }
+        catch {
+            return null;
+        }
+    };
+    const listMdInDir = (relDir, exts = [".md", ".mdc"]) => {
+        const abs = path.join(canonicalRoot, ...relDir.split("/"));
+        if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory())
+            return [];
+        try {
+            return fs.readdirSync(abs, { withFileTypes: true })
+                .filter((e) => e.isFile() && exts.some((ext) => e.name.toLowerCase().endsWith(ext)))
+                .map((e) => `${relDir}/${e.name}`);
+        }
+        catch {
+            return [];
+        }
+    };
+    const collectRootRuleFile = (workflow, label, relPath, overflowSlug) => {
+        if (!allowSource(workflow))
+            return;
+        const raw = readText(relPath);
+        if (!raw || !raw.trim())
+            return;
+        const parsed = parseRuleFrontmatter(raw);
+        const lines = parsed.body.split("\n");
+        const concise = lines.slice(0, 45).join("\n").trim();
+        globalRuleSnippets.push({ workflow, label, sourcePath: relPath, concise });
+        if (lines.length > 45) {
+            const targetPath = `.ospec/modules/${overflowSlug}.md`;
+            const affects = inferCodeAffectsForDomain(canonicalRoot, "", parsed.body);
+            items.push({
+                workflow,
+                sourcePath: relPath,
+                targetPath,
+                targetLayer: "L2_domain",
+                affects,
+                action: "merge_l0_and_split_l2",
+                reason: `${label} 共 ${lines.length} 行：核心前 45 行提炼入 L0 .ospec/rules.md，完整细则沉淀至 ${targetPath} 防止撑爆 L0 上下文`,
+                contentToWrite: [
+                    "---",
+                    `title: ${label} 完整迁移规范 (${relPath})`,
+                    `domain: ${overflowSlug}`,
+                    "status: active",
+                    ...(affects.length > 0 ? ["affects:", ...affects.map((a) => `  - ${a}`)] : []),
+                    "---",
+                    "",
+                    `# ${label} 完整迁移规范 (迁移自 \`${relPath}\`)`,
+                    "",
+                    parsed.body,
+                    "",
+                ].join("\n"),
+            });
+        }
+        else {
+            items.push({
+                workflow,
+                sourcePath: relPath,
+                targetPath: ".ospec/rules.md",
+                targetLayer: "L0_always",
+                affects: [],
+                action: "merge_into_l0_rules",
+                reason: `将 ${label} (${lines.length} 行) 合入 L0 必读红线 .ospec/rules.md`,
+                contentToWrite: null,
+            });
+        }
+    };
+    const collectScopedRuleFiles = (workflow, label, relFiles, slugPrefix) => {
+        if (!allowSource(workflow))
+            return;
+        for (const rel of relFiles) {
+            const raw = readText(rel);
+            if (!raw || !raw.trim())
+                continue;
+            const parsed = parseRuleFrontmatter(raw);
+            const base = path.basename(rel).replace(/\.(instructions\.md|mdc|md)$/i, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+            if (parsed.alwaysApply && parsed.globs.length === 0) {
+                globalRuleSnippets.push({
+                    workflow,
+                    label: `${label} (${base})`,
+                    sourcePath: rel,
+                    concise: parsed.body.split("\n").slice(0, 35).join("\n").trim(),
+                });
+                items.push({
+                    workflow,
+                    sourcePath: rel,
+                    targetPath: ".ospec/rules.md",
+                    targetLayer: "L0_always",
+                    affects: [],
+                    action: "merge_into_l0_rules",
+                    reason: `${rel} 声明 alwaysApply: true，合入 L0 .ospec/rules.md`,
+                    contentToWrite: null,
+                });
+            }
+            else {
+                const slug = `${slugPrefix}-${base}`;
+                const affects = parsed.globs.length > 0
+                    ? parsed.globs
+                    : inferCodeAffectsForDomain(canonicalRoot, base, parsed.body);
+                const targetPath = `.ospec/modules/${slug}.md`;
+                const title = parsed.description || `${label} · ${base} 专项规范`;
+                items.push({
+                    workflow,
+                    sourcePath: rel,
+                    targetPath,
+                    targetLayer: "L2_domain",
+                    affects,
+                    action: "convert_to_l2_module",
+                    reason: `转换 ${rel} 为按需加载 L2 规范${affects.length > 0 ? `（自动绑定 affects: ${affects.join(", ")}）` : ""}`,
+                    contentToWrite: [
+                        "---",
+                        `title: ${title.replace(/:/g, " -")}`,
+                        `domain: ${slug}`,
+                        "status: active",
+                        ...(affects.length > 0 ? ["affects:", ...affects.map((a) => `  - ${a}`)] : []),
+                        "---",
+                        "",
+                        `# ${title} (迁移自 \`${rel}\`)`,
+                        "",
+                        ...(affects.length > 0 ? [`<!-- ospec:feature ${slug} code:${affects.join(",")} -->`] : []),
+                        parsed.body,
+                        "",
+                    ].join("\n"),
+                });
+            }
+        }
+    };
+    // 1. Claude Code
+    collectRootRuleFile("claude", "Claude Code", "CLAUDE.md", "claude-guide");
+    if (!readText("CLAUDE.md"))
+        collectRootRuleFile("claude", "Claude Code", ".claude/CLAUDE.md", "claude-guide");
+    collectScopedRuleFiles("claude", "Claude Rule", listMdInDir(".claude/rules"), "claude");
+    // 2. Codex / Universal AGENTS.md
+    collectRootRuleFile("codex", "AGENTS.md", "AGENTS.md", "agents-guide");
+    if (!readText("AGENTS.md"))
+        collectRootRuleFile("codex", "AGENT.md", "AGENT.md", "agents-guide");
+    // 3. Cursor
+    collectRootRuleFile("cursor", "Cursor Rules", ".cursorrules", "cursor-global");
+    collectScopedRuleFiles("cursor", "Cursor MDC", listMdInDir(".cursor/rules"), "cursor");
+    // 4. Antigravity / Gemini
+    collectRootRuleFile("agy", "Gemini / Antigravity", "GEMINI.md", "gemini-guide");
+    if (!readText("GEMINI.md"))
+        collectRootRuleFile("agy", "Gemini / Antigravity", ".gemini/GEMINI.md", "gemini-guide");
+    collectScopedRuleFiles("agy", "Antigravity Rule", [...listMdInDir(".agent/rules"), ...listMdInDir(".agents/rules")], "agy");
+    // 5. Windsurf / Cline / Roo
+    collectRootRuleFile("windsurf", "Windsurf Rules", ".windsurfrules", "windsurf-global");
+    collectRootRuleFile("windsurf", "Cline Rules", ".clinerules", "cline-global");
+    collectScopedRuleFiles("windsurf", "Editor Rule", [
+        ...listMdInDir(".windsurf/rules"),
+        ...listMdInDir(".clinerules"),
+        ...listMdInDir(".roo/rules"),
+    ], "editor");
+    // 6. GitHub Copilot
+    collectRootRuleFile("copilot", "GitHub Copilot", ".github/copilot-instructions.md", "copilot-global");
+    collectScopedRuleFiles("copilot", "Copilot Instructions", listMdInDir(".github/instructions"), "copilot");
+    // 7. OpenSpec (`openspec/`)
+    if (allowSource("openspec") && fs.existsSync(path.join(canonicalRoot, "openspec"))) {
+        const osProj = readText("openspec/project.md");
+        if (osProj && osProj.trim()) {
+            items.push({
+                workflow: "openspec",
+                sourcePath: "openspec/project.md",
+                targetPath: ".ospec/architecture.md",
+                targetLayer: "L0_always",
+                affects: [],
+                action: "convert_to_l0_architecture",
+                reason: "将 OpenSpec project.md 架构基线迁移为 L0 .ospec/architecture.md（限 ≤140 行）",
+                contentToWrite: [
+                    "---",
+                    `title: ${projectName} · 项目架构基线 (迁移自 OpenSpec)`,
+                    "status: active",
+                    "---",
+                    "",
+                    osProj.trim().split("\n").slice(0, 130).join("\n"),
+                    "",
+                ].join("\n"),
+            });
+        }
+        collectRootRuleFile("openspec", "OpenSpec AGENTS", "openspec/AGENTS.md", "openspec-agents");
+        const specsDir = path.join(canonicalRoot, "openspec", "specs");
+        if (fs.existsSync(specsDir) && fs.statSync(specsDir).isDirectory()) {
+            for (const d of fs.readdirSync(specsDir, { withFileTypes: true })) {
+                if (!d.isDirectory())
+                    continue;
+                const relSpec = `openspec/specs/${d.name}/spec.md`;
+                const rawSpec = readText(relSpec);
+                if (!rawSpec)
+                    continue;
+                const slug = d.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+                const affects = inferCodeAffectsForDomain(canonicalRoot, slug, rawSpec);
+                const targetPath = `.ospec/modules/${slug}.md`;
+                items.push({
+                    workflow: "openspec",
+                    sourcePath: relSpec,
+                    targetPath,
+                    targetLayer: "L2_domain",
+                    affects,
+                    action: "convert_to_l2_module",
+                    reason: `将 OpenSpec 领域规范 ${relSpec} 迁移至 ${targetPath}${affects.length ? ` (affects: ${affects.join(", ")})` : ""}`,
+                    contentToWrite: [
+                        "---",
+                        `title: ${d.name} 领域活规范`,
+                        `domain: ${slug}`,
+                        "status: active",
+                        ...(affects.length > 0 ? ["affects:", ...affects.map((a) => `  - ${a}`)] : []),
+                        "---",
+                        "",
+                        ...(affects.length > 0 ? [`<!-- ospec:feature ${slug} code:${affects.join(",")} -->`] : []),
+                        rawSpec.trim(),
+                        "",
+                    ].join("\n"),
+                });
+            }
+        }
+        const osArchDir = path.join(canonicalRoot, "openspec", "changes", "archive");
+        if (fs.existsSync(osArchDir) && fs.statSync(osArchDir).isDirectory()) {
+            for (const d of fs.readdirSync(osArchDir, { withFileTypes: true })) {
+                if (!d.isDirectory())
+                    continue;
+                const prop = readText(`openspec/changes/archive/${d.name}/proposal.md`) || readText(`openspec/changes/archive/${d.name}/tasks.md`);
+                if (!prop)
+                    continue;
+                const slug = d.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+                const targetPath = `.ospec/records/openspec-${slug}.md`;
+                items.push({
+                    workflow: "openspec",
+                    sourcePath: `openspec/changes/archive/${d.name}`,
+                    targetPath,
+                    targetLayer: "L3_archive",
+                    affects: [],
+                    action: "archive_to_l3_record",
+                    reason: `将 OpenSpec 历史归档变更 ${d.name} 沉入 L3 休眠记录库 ${targetPath}`,
+                    contentToWrite: [
+                        "---",
+                        `title: OpenSpec 历史归档 · ${d.name}`,
+                        "track: change",
+                        "status: archived",
+                        "---",
+                        "",
+                        `# OpenSpec 历史归档 · ${d.name}`,
+                        "",
+                        prop.trim(),
+                        "",
+                    ].join("\n"),
+                });
+            }
+        }
+    }
+    // 8. GitHub Spec-Kit (`.specify/` & `specs/`)
+    if (allowSource("speckit")) {
+        collectRootRuleFile("speckit", "Spec-Kit Constitution", ".specify/memory/constitution.md", "speckit-constitution");
+        const skSpecs = path.join(canonicalRoot, "specs");
+        if (fs.existsSync(skSpecs) && fs.statSync(skSpecs).isDirectory()) {
+            for (const d of fs.readdirSync(skSpecs, { withFileTypes: true })) {
+                if (!d.isDirectory())
+                    continue;
+                const specRel = `specs/${d.name}/spec.md`;
+                const rawSpec = readText(specRel);
+                if (!rawSpec)
+                    continue;
+                const rawPlan = readText(`specs/${d.name}/plan.md`);
+                const slug = d.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+                const combined = rawPlan ? `${rawSpec.trim()}\n\n## 实现计划摘要 (迁移自 plan.md)\n\n${rawPlan.trim().split("\n").slice(0, 60).join("\n")}` : rawSpec.trim();
+                const affects = inferCodeAffectsForDomain(canonicalRoot, slug, combined);
+                const targetPath = `.ospec/modules/spec-${slug}.md`;
+                items.push({
+                    workflow: "speckit",
+                    sourcePath: specRel,
+                    targetPath,
+                    targetLayer: "L2_domain",
+                    affects,
+                    action: "convert_to_l2_module",
+                    reason: `将 Spec-Kit 特性规范 ${specRel} 迁移至 ${targetPath}${affects.length ? ` (affects: ${affects.join(", ")})` : ""}`,
+                    contentToWrite: [
+                        "---",
+                        `title: ${d.name} 特性规范 (迁移自 Spec-Kit)`,
+                        `domain: ${slug}`,
+                        "status: active",
+                        ...(affects.length > 0 ? ["affects:", ...affects.map((a) => `  - ${a}`)] : []),
+                        "---",
+                        "",
+                        ...(affects.length > 0 ? [`<!-- ospec:feature ${slug} code:${affects.join(",")} -->`] : []),
+                        combined,
+                        "",
+                    ].join("\n"),
+                });
+            }
+        }
+    }
+    // 9. ADRs (`docs/adr`, `doc/adr`, `docs/architecture/decisions`)
+    if (allowSource("adr")) {
+        const adrFiles = [
+            ...listMdInDir("docs/adr"),
+            ...listMdInDir("doc/adr"),
+            ...listMdInDir("docs/architecture/decisions"),
+        ];
+        if (adrFiles.length > 0) {
+            const adrSections = adrFiles.map((rel) => {
+                const raw = readText(rel) || "";
+                const sum = extractSummary(raw, 180) || path.basename(rel);
+                return `### \`${path.basename(rel, ".md")}\` (来源: \`${rel}\`)\n- ${sum}`;
+            });
+            items.push({
+                workflow: "adr",
+                sourcePath: adrFiles[0].split("/").slice(0, -1).join("/"),
+                targetPath: ".ospec/decisions.md",
+                targetLayer: "L2_domain",
+                affects: [],
+                action: "consolidate_adrs",
+                reason: `汇总 ${adrFiles.length} 篇历史 ADR 架构决策记录至 L2 .ospec/decisions.md`,
+                contentToWrite: [
+                    "---",
+                    `title: ${projectName} · 关键架构决策记录 (ADR)`,
+                    "status: active",
+                    "---",
+                    "",
+                    `# ${projectName} · 关键架构决策记录 (汇总 ${adrFiles.length} 篇 ADR)`,
+                    "",
+                    ...adrSections,
+                    "",
+                ].join("\n"),
+            });
+        }
+    }
+    // 10. Ospec 1.x / 2.x Legacy Layout (`.ospec/docs/project/*`, `.ospec/for-ai/*`, `changes/archived/*`)
+    if (allowSource("ospec2")) {
+        const legacyProjDocs = listMdInDir(".ospec/docs/project");
+        if (legacyProjDocs.length > 0) {
+            const parts = [];
+            for (const rel of legacyProjDocs) {
+                if (rel.endsWith("feature-catalog.md") || rel.endsWith("docs-map.md"))
+                    continue;
+                const raw = readText(rel);
+                if (!raw)
+                    continue;
+                parts.push(`## ${path.basename(rel, ".md")}\n${raw.trim().split("\n").slice(0, 28).join("\n")}`);
+            }
+            if (parts.length > 0) {
+                items.push({
+                    workflow: "ospec2",
+                    sourcePath: ".ospec/docs/project/*",
+                    targetPath: ".ospec/architecture.md",
+                    targetLayer: "L0_always",
+                    affects: [],
+                    action: "consolidate_ospec2_architecture",
+                    reason: `将 Ospec 2.x 多文件项目文档 (${legacyProjDocs.length} 篇) 浓缩为 L0 架构基线 .ospec/architecture.md`,
+                    contentToWrite: [
+                        "---",
+                        `title: ${projectName} · 项目架构基线 (升级自 Ospec 2.x)`,
+                        "status: active",
+                        "---",
+                        "",
+                        `# ${projectName} · 项目架构基线 (L0 必读)`,
+                        "",
+                        parts.join("\n\n").split("\n").slice(0, 130).join("\n"),
+                        "",
+                    ].join("\n"),
+                });
+            }
+        }
+        const devGuide = readText(".ospec/for-ai/development-guide.md") || readText("for-ai/development-guide.md");
+        if (devGuide) {
+            collectRootRuleFile("ospec2", "Ospec 2.x 开发规范", fs.existsSync(path.join(canonicalRoot, ".ospec/for-ai/development-guide.md")) ? ".ospec/for-ai/development-guide.md" : "for-ai/development-guide.md", "ospec2-dev-guide");
+        }
+    }
+    const detectedWorkflows = Array.from(new Set(items.map((i) => i.workflow)));
+    const writtenFiles = [];
+    if (apply) {
+        // 1. Merge global rule snippets into .ospec/rules.md without exceeding 145 lines
+        if (globalRuleSnippets.length > 0) {
+            const rulesAbs = path.join(canonicalRoot, ".ospec", "rules.md");
+            let baseRules = fs.existsSync(rulesAbs)
+                ? fs.readFileSync(rulesAbs, "utf8").trim()
+                : [
+                    "---",
+                    `title: ${projectName} · 研发红线与验证规范`,
+                    "status: active",
+                    "---",
+                    "",
+                    `# ${projectName} · 研发红线与验证规范 (L0 必读)`,
+                ].join("\n");
+            for (const snip of globalRuleSnippets) {
+                const marker = `迁移自 ${snip.sourcePath}`;
+                if (baseRules.includes(marker))
+                    continue;
+                const candidate = `${baseRules}\n\n## ${snip.label} (${marker})\n${snip.concise}\n`;
+                if (candidate.split("\n").length <= 145) {
+                    baseRules = candidate.trim();
+                }
+            }
+            fs.mkdirSync(path.dirname(rulesAbs), { recursive: true });
+            fs.writeFileSync(rulesAbs, `${baseRules}\n`, "utf8");
+            writtenFiles.push(".ospec/rules.md");
+        }
+        // 2. Write L0/L2/L3 converted files
+        for (const it of items) {
+            if (!it.contentToWrite)
+                continue;
+            const abs = path.join(canonicalRoot, ...it.targetPath.split("/"));
+            fs.mkdirSync(path.dirname(abs), { recursive: true });
+            fs.writeFileSync(abs, it.contentToWrite, "utf8");
+            if (!writtenFiles.includes(it.targetPath))
+                writtenFiles.push(it.targetPath);
+        }
+        // 3. Fill remaining missing L0 baseline & uncovered code modules, then rebuild L1 index
+        const boot = bootstrapLocalKb(projectId, projectName, canonicalRoot, {
+            force: false,
+            scanModules: fillUncovered,
+        });
+        for (const f of boot.createdFiles) {
+            if (!writtenFiles.includes(f))
+                writtenFiles.push(f);
+        }
+    }
+    const finalAudit = auditLocalKbCoverage(projectId, canonicalRoot);
+    return {
+        applied: apply,
+        originalsPreserved: true,
+        detectedWorkflows,
+        itemCount: items.length,
+        items: items.map(({ contentToWrite, ...rest }) => rest),
+        writtenFiles,
+        coveragePercent: finalAudit.coveragePercent,
     };
 }

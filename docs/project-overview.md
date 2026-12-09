@@ -1,25 +1,24 @@
-# Project Overview
+# Project Overview & Architecture
 
-## What Is Ospec?
+**English** | [中文](project-overview.zh-CN.md)
 
-**Ospec** (`@clawplays/ospec-cli`, command `ospec`) is a **Spec-Driven R&D & AI Collaboration System** designed for both **multi-developer engineering teams** and **AI-orchestrated solo builders (OPC)**. It unifies two complementary layers:
+## What is Ospec?
 
-1. **Repository-Native Spec & Living Knowledge Layer (`.ospec/`)**: Keeps architecture rules, decisions, active specs, and verification evidence inside your Git repository so any AI coding agent can resume seamlessly without relying on chat history.
-2. **Local-First Visual Web Workbench (`dist/workbench-app/`)**: Pre-bundled directly inside the CLI package, delivering multi-project portfolio tracking, traditional `v4.0` 5-stage SDLC templates, `L1 → L2 → L3` WBS task trees, Spec-to-DAG wave & critical-path scheduling, isolated Git Worktree local CLI dispatch, colored Git Diff review, 1-click branch merge, and 4-tier RBAC member management.
+**Ospec** (`@clawplays/ospec-cli`, command `ospec`) is a **Spec-Driven AI R&D Collaboration Framework & Local-First Visual Workbench** built for engineering teams and AI-orchestrated studios. It combines three tightly integrated pillars:
 
----
-
-## Core Design Principles
-
-1. **Zero API Keys — Direct Local CLI Reuse**: Ospec never stores LLM API keys or asks users to hand-edit MCP JSON tokens. It probes and invokes your authenticated local CLIs (`claude`, `codex`, `gemini` / `agy`) directly.
-2. **3-Level WBS (`L1 → L2 → L3`) & Topological Wave Scheduling**: Compile Markdown specs or symbolic JSON (`key` / `parentKey` / `dependsOnKeys`) atomically into `L1` Epics, `L2` Subsystems, and `L3` atomic Worktree leaves, automatically computing conflict-free parallel waves (`Wave 1..N`) and Critical Path Method (CPM) duration.
-3. **Explicit Manual Gates on High-Impact Decisions**: Routine implementation and testing flow automatically across AI agents, while architecture freeze, billing/security boundaries, and production cutover pause cleanly at **Manual Gates** for human sign-off.
-4. **Zero-Friction Local Mode + Full Team RBAC**: Run single-user locally with zero login prompts, or toggle Team Account Authentication in one click from the Web UI (`owner / maintainer / member / viewer`, `scrypt` personal passwords, `@username` accounts, and one-command LAN pairing via `ospec connect --member`).
-5. **6 Desktop Skins & Native Cross-Platform Polish**: Ships with 6 themes (*macOS Light, Warm Sand, Nord Frost, macOS Dark, Midnight Indigo, Emerald Forest*) and full macOS (`⌘K`, frosted glass headers, Homebrew/pnpm/bun `PATH` auto-discovery, `/private/var` symlink handling), Windows, and Linux support.
+1. **4-Layer Progressive Living Knowledge Base (`L0 Always → L1 Living Index → L2 Path-Bound Slices → L3 Sleeping Archive`)**: Bootstraps zero-KB brownfield repos in 1 second (`ospec kb init` → 100% module coverage), non-destructively migrates 10 external AI workflows (`ospec kb migrate`), cuts prompt overhead by **90%+** via `#Lstart-Lend` slice retrieval, and enforces code-to-doc sync via **`Docs Obligations`**.
+2. **`Change × Goal` Dual-Track & Zero-Copy Worktree Engine**: Lightweight fixes run through `ospec plan change`; multi-module milestones compile from Spec Markdown (`ospec plan spec`) into stages, `L1 → L2 → L3` WBS trees, topological execution waves, and CPM critical paths running inside isolated Git Worktrees with zero-copy `node_modules` sharing.
+3. **Pre-Bundled Visual Web Workbench (`dist/workbench-app/`)**: Features a **2D Infinite Canvas DAG**, bounded high-scale Kanban/Tree/Gate views, zero-clone remote Git browsing, live **File Collision Radar**, line-level Git Diff rework with **1-click Review-to-Rule promotion**, decoupled **Independent Evaluator**, **`@-handoff`** packets, 4 `v4.0` SDLC templates, 6 desktop skins, and 4-tier RBAC.
 
 ---
 
-## Two Flexible Operating Modes
+## Comparison with Existing Approaches
 
-- **Visual Multi-Project & Multi-Agent Workbench Mode**: Run `ospec server start` (`http://localhost:3456`) together with `ospec connect`, `ospec plan spec/waves`, and `ospec work next`.
-- **Pure Repository-Native CLI Mode**: Run `ospec init` → `ospec change` (fast everyday changes) or `ospec goal` (controller-backed task graphs) → `ospec verify` → `ospec finalize`.
+| Dimension | Doc-Only Spec Tools | Kanban-Only Worktree Tools | **Ospec 3.0 (CLI + 4-Layer KB + Web Workbench)** |
+| :--- | :--- | :--- | :--- |
+| **KB Scaling (500+ Docs)** | Full-file reads bloat context | No structured living KB | **L0–L3 `#Lstart-Lend` slice retrieval (~90%+ token savings) + `Docs Obligations`** |
+| **Zero-KB & Workflow Migration** | Manual authoring from scratch | None | **`ospec kb init` (1s code scan → 100% coverage) + `ospec kb migrate` (10 workflows)** |
+| **Spec-to-DAG & High-Scale UI** | Flat static `tasks.md` | Manual card creation | **1-cmd Spec → Stages + L1–L3 DAG Waves + 2D Infinite Canvas + Viewport-Fitted Views** |
+| **Worktree Speed & Disk Cost** | No worktree isolation | Reinstalls `node_modules` per branch | **Zero-copy symlink/junction `node_modules` (0s setup, 0 disk bloat) + Collision Radar** |
+| **Review & Self-Evolution** | Manual doc edits | Diff viewer only | **Line-level Diff rework → 1-click `.ospec/rules.md` promotion + Decoupled `Evaluator`** |
+| **Cloud Team Collaboration** | Local repo only | Requires server-side LLM API keys | **Zero API Keys · Per-member Personal Workstation Bridge (auto-wakes after reboot) + 4-tier RBAC** |

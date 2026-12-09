@@ -41,9 +41,9 @@ const services_1 = require("../services");
 const helpers_1 = require("../utils/helpers");
 const BaseCommand_1 = require("./BaseCommand");
 const SkillCommand_1 = require("./SkillCommand");
-const WorkbenchCommand_1 = require("./WorkbenchCommand");
 const PostSyncMaintenanceService_1 = require("../services/PostSyncMaintenanceService");
-const workbenchConfig_1 = require("../workbench/config");
+const { WorkbenchCommand } = require('./WorkbenchCommand');
+const workbenchConfig = require('../workbench/config');
 class InitCommand extends BaseCommand_1.BaseCommand {
     async execute(rootDir, input = {}) {
         try {
@@ -59,36 +59,29 @@ class InitCommand extends BaseCommand_1.BaseCommand {
         }
     }
     async executeLeanOspec3Init(targetDir, input = {}) {
-        this.logger.info(`Initializing OSpec 3.0 lean project at ${targetDir}`);
+        this.logger.info(`Initializing Ospec lean project at ${targetDir}`);
         fs.mkdirSync(targetDir, { recursive: true });
         const ospecDir = path.join(targetDir, '.ospec');
         fs.mkdirSync(ospecDir, { recursive: true });
-
         const projectName = String(input.projectName || path.basename(targetDir)).trim();
         const industry = String(input.industry || 'saas').trim();
         const createdFiles = [];
-
-        // 1. Write lean .ospec/project.json (preserving existing binding if any)
-        const existingCfg = (0, workbenchConfig_1.readProjectWorkbenchConfig)(targetDir) || {};
-        (0, workbenchConfig_1.writeProjectWorkbenchConfig)(targetDir, {
+        const existingCfg = workbenchConfig.readProjectWorkbenchConfig(targetDir) || {};
+        workbenchConfig.writeProjectWorkbenchConfig(targetDir, {
             ...existingCfg,
             projectName,
             industry,
             localPath: targetDir,
-            gitRemoteUrl: existingCfg.gitRemoteUrl || (0, workbenchConfig_1.detectGitRemoteUrl)(targetDir),
+            gitRemoteUrl: existingCfg.gitRemoteUrl || workbenchConfig.detectGitRemoteUrl(targetDir),
         });
         createdFiles.push('.ospec/project.json');
-
-        // 2. Write lean .ospec/rules.md ONLY if missing (never overwrite user rules)
         const rulesPath = path.join(ospecDir, 'rules.md');
         if (!fs.existsSync(rulesPath)) {
             const summaryLine = input.summary ? `\n> 项目目标：${input.summary}\n` : '';
-            const rulesMd = `# ${projectName} · 项目执行规则\n${summaryLine}\n> 通用研发协议已收归全局 MCP / Skill，此处仅保留本项目专属红线与约定。\n\n## 核心红线\n- 先对齐工作台任务单与产物路径，再修改代码或策划表。\n- 关键玩法/核心架构改动必须经过工作台「手动门禁」拍板后方可量产。\n- 提交前必须执行验证命令并保持仓库洁净（不提交测试报告、录屏或临时文件）。\n`;
+            const rulesMd = `# ${projectName} · 项目执行规则\n${summaryLine}\n> 通用研发协议已收归全局 MCP / Skill，此处仅保留本项目专属红线与约定。\n\n## 核心红线\n- 先对齐工作台任务单与产物路径，再修改代码或策划表。\n- 关键玩法/核心架构改动必须经过工作台「手动门禁」审批后方可量产。\n- 提交前必须执行验证命令并保持仓库洁净（不提交测试报告、录屏或临时文件）。\n`;
             fs.writeFileSync(rulesPath, rulesMd, 'utf8');
             createdFiles.push('.ospec/rules.md');
         }
-
-        // 3. On-demand .ospec/architecture.md ONLY when user passed --tech-stack or --architecture
         const archPath = path.join(ospecDir, 'architecture.md');
         const hasTechStack = Array.isArray(input.techStack) && input.techStack.length > 0;
         if (!fs.existsSync(archPath) && (hasTechStack || input.architecture)) {
@@ -98,10 +91,24 @@ class InitCommand extends BaseCommand_1.BaseCommand {
             fs.writeFileSync(archPath, archMd, 'utf8');
             createdFiles.push('.ospec/architecture.md');
         }
-
+        const { bootstrapLocalKb } = require('../workbench/kb-engine');
+        const bootRes = bootstrapLocalKb(existingCfg.projectId || 'local', projectName, targetDir, {
+            force: false,
+            scanModules: true,
+        });
+        for (const f of bootRes.createdFiles || []) {
+            if (!createdFiles.includes(f))
+                createdFiles.push(f);
+        }
+        if (bootRes.index?.catalogPath && !createdFiles.includes(bootRes.index.catalogPath)) {
+            createdFiles.push(bootRes.index.catalogPath);
+        }
+        if (bootRes.index?.indexPath && !createdFiles.includes(bootRes.index.indexPath)) {
+            createdFiles.push(bootRes.index.indexPath);
+        }
         const skillResult = await this.syncInstalledSkills();
-        this.success(`OSpec 3.0 lean project initialized at ${targetDir}`);
-        this.info(`  Files: ${createdFiles.join(', ')} (zero boilerplate, on-demand living docs)`);
+        this.success(`Ospec 3.0 project initialized at ${targetDir}`);
+        this.info(`  4-Layer KB: ${createdFiles.join(', ')} (coverage ${bootRes.coverageAfter}%)`);
         this.info(`  Codex skills: ${this.formatManagedSkills(skillResult.codex)}`);
         if (skillResult.claude.length > 0) {
             this.info(`  Claude skills: ${this.formatManagedSkills(skillResult.claude)}`);
@@ -109,14 +116,17 @@ class InitCommand extends BaseCommand_1.BaseCommand {
         if (skillResult.agy.length > 0) {
             this.info(`  Antigravity skills: ${this.formatManagedSkills(skillResult.agy)}`);
         }
-
         if (input.workbenchUrl) {
-            const wbCmd = new WorkbenchCommand_1.WorkbenchCommand();
+            const wbCmd = new WorkbenchCommand();
             const connectArgs = [input.workbenchUrl, '--path', targetDir];
-            if (input.workbenchToken) connectArgs.push('--token', input.workbenchToken);
-            if (input.projectName) connectArgs.push('--name', input.projectName);
-            if (input.industry) connectArgs.push('--industry', input.industry);
-            if (input.summary) connectArgs.push('--summary', input.summary);
+            if (input.workbenchToken)
+                connectArgs.push('--token', input.workbenchToken);
+            if (input.projectName)
+                connectArgs.push('--name', input.projectName);
+            if (input.industry)
+                connectArgs.push('--industry', input.industry);
+            if (input.summary)
+                connectArgs.push('--summary', input.summary);
             await wbCmd.connect(connectArgs);
         }
         else {
@@ -157,12 +167,16 @@ class InitCommand extends BaseCommand_1.BaseCommand {
             this.info(`  stale plugin skills removed: ${postSyncMaintenance.removedPaths.length}`);
         }
         if (input.workbenchUrl) {
-            const wbCmd = new WorkbenchCommand_1.WorkbenchCommand();
+            const wbCmd = new WorkbenchCommand();
             const connectArgs = [input.workbenchUrl, '--path', targetDir];
-            if (input.workbenchToken) connectArgs.push('--token', input.workbenchToken);
-            if (input.projectName) connectArgs.push('--name', input.projectName);
-            if (input.industry) connectArgs.push('--industry', input.industry);
-            if (input.summary) connectArgs.push('--summary', input.summary);
+            if (input.workbenchToken)
+                connectArgs.push('--token', input.workbenchToken);
+            if (input.projectName)
+                connectArgs.push('--name', input.projectName);
+            if (input.industry)
+                connectArgs.push('--industry', input.industry);
+            if (input.summary)
+                connectArgs.push('--summary', input.summary);
             await wbCmd.connect(connectArgs);
         }
         this.info(`  Next: ${(0, helpers_1.formatCliCommand)('ospec', 'new', '<change-name>', targetDir)}`);
@@ -222,6 +236,7 @@ class InitCommand extends BaseCommand_1.BaseCommand {
         }
         return services_1.services.fileService.exists(claudeHome);
     }
+    /** @internal */
     async shouldSyncAgySkills() {
         const agyHome = this.resolveProviderHome('agy');
         if (String(process.env.AGY_HOME || process.env.ANTIGRAVITY_HOME || '').trim()) {
