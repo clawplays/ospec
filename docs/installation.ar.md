@@ -1,28 +1,24 @@
-# التثبيت
+# دليل التثبيت
 
-إذا كنت تستخدم OSpec أساسا عبر AI / `/ospec` فابدأ أولا ببرومبت قصير مثل `/ospec`، واستخدم أوامر CLI في هذه الصفحة عندما تحتاج إلى تثبيت محلي صريح أو إلى الاستكشاف.
-
-يتم تثبيت OSpec عبر حزمة CLI الرسمية `@clawplays/ospec-cli` ويعمل من خلال الأمر `ospec`.
+[English](installation.md) | [中文](installation.zh-CN.md) | [日本語](installation.ja.md) | **العربية**
 
 ## المتطلبات
 
-- Node.js `>= 18`
-- npm `>= 8`
+- **أداة CLI الأساسية**: Node.js `>= 18.0.0`
+- **منصة الويب Ospec 3.0 (`ospec server`)**: Node.js `>= 22.5.0` (تعتمد على `node:sqlite` المدمج بدون تجميع إضافي)
+- الأنظمة المدعومة: **macOS** و **Windows** و **Linux**
 
-## التثبيت من npm
-
-```bash
-npm install -g @clawplays/ospec-cli
-```
-
-## التحقق
+## التثبيت العالمي
 
 ```bash
+npm install -g @clawplays/ospec-cli@3.0.0
+ospec skill install --all
 ospec --version
-ospec --help
 ```
 
-## المهارات المُدارة
+لتشغيل منصة الويب محلياً على `http://localhost:3456`:
 
-- يقوم `ospec init [path]` و `ospec update [path]` بمزامنة المهارات المُدارة `ospec` و `ospec-change` و `ospec-goal` لـ Codex
-- إذا وُجد `CLAUDE_HOME` أو مجلد `~/.claude` فستتم المزامنة أيضا إلى Claude Code
+```bash
+ospec server start
+ospec server status
+```

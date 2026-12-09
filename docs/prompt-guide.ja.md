@@ -1,104 +1,23 @@
 # プロンプトガイド
 
-## 原則
+[English](prompt-guide.md) | [中文](prompt-guide.zh-CN.md) | **日本語** | [العربية](prompt-guide.ar.md)
 
-OSpec へのプロンプトは、長い内部チェックリストではなく、短く意図を伝える形が基本です。
+`ospec-workbench` グローバル Skill を同期しておけば、自然言語で意図を伝えるだけでステージ分割、`L1 → L2 → L3` タスクツリー作成、並列実行、検証提出まで自動展開されます。
 
-点検、初期化、知識レイヤの保守、change の進行ルールは、OSpec 側で内部的に展開される前提です。
-
-## 推奨プロンプト
-
-日常的な利用は、次の 3 つに分けて考えると分かりやすくなります。
-
-1. プロジェクトを初期化する
-2. 要件、ドキュメント更新、バグ修正のための change を作成して進める
-3. 受け入れ完了後にその change をアーカイブする
-
-### 1. プロジェクトを初期化する
-
-推奨プロンプト:
+### 1. 要件を `L1 → L2 → L3` タスクツリーと並列 Wave に分解
 
 ```text
-OSpec を使ってこのプロジェクトを初期化してください。
+Ospec ワークベンチに接続し、この要件をステージパイプラインと L1 -> L2 -> L3 の3階層タスクツリーに分解し、依存関係と手動ゲートを設定して並列 Wave を出力してください。
 ```
 
-Claude / Codex skill:
+### 2. 次の優先タスクを自動取得して分離ブランチで実装・検証提出
 
 ```text
-/ospec を使ってこのプロジェクトを初期化してください。
+ospec-workbench に従って次の最優先タスクを取得し、TaskPacket の仕様と既存ルールを確認した上で実装・テストを実行し、エビデンスを提出してください。
 ```
 
-等価なコマンドライン:
-
-```bash
-ospec init .
-ospec init . --summary "Internal admin portal for operations"
-ospec init . --summary "Internal admin portal for operations" --tech-stack node,react,postgres
-ospec init . --architecture "Single web app with API and shared auth" --document-language ja-JP
-```
-
-意味:
-
-- `ospec init` はリポジトリを change-ready の状態まで進めます
-- AI 支援が有効で、かつプロジェクト文脈が不足している場合は、概要や技術スタックを 1 回だけ確認できます
-- 追加情報がなくても初期化は継続され、補完用のプレースホルダ文書が生成されます
-
-### 2. Change を作成して進める
-
-推奨プロンプト:
+### 3. 既存プロジェクト / 旧 OSpec 2.x プロジェクトの導入・移行
 
 ```text
-OSpec を使ってこの要件の change を作成して進めてください。
+ospec-workbench で現在の既存プロジェクトのディレクトリとアーキテクチャ境界を走査して ospec kb (architecture / rules) に記録し、完了済み項目と既存エビデンスは保持したまま、未完了の要件のみを L1->L2->L3 の短時間原子タスクに分解してください。
 ```
-
-Claude / Codex skill:
-
-```text
-/ospec-change を使ってこの要件の change を作成して進めてください。
-```
-
-等価なコマンドライン:
-
-```bash
-ospec new docs-homepage-refresh .
-ospec new fix-login-timeout .
-ospec new update-billing-copy .
-```
-
-### 3. 受け入れ完了後にアーカイブする
-
-推奨プロンプト:
-
-```text
-OSpec を使って承認済みの change をアーカイブしてください。
-```
-
-Claude / Codex skill:
-
-```text
-/ospec を使って承認済みの change をアーカイブしてください。
-```
-
-等価なコマンドライン:
-
-```bash
-ospec verify changes/active/<change-name>
-ospec finalize changes/active/<change-name>
-```
-
-意味:
-
-- 先にプロジェクト固有のデプロイ、テスト、QA、または受け入れフローを完了します
-- 次に `ospec verify` で change がアーカイブ可能な状態か確認します
-- 最後に `ospec finalize` でインデックスを再構築し、承認済みの change をアーカイブします
-
-## 境界
-
-通常、毎回のプロンプトで次の内容を繰り返す必要はありません。
-
-- init 時の内部ファイルチェックリスト
-- protocol shell の確認手順
-- 「毎回 Web テンプレートを作らないこと」のような注意書き
-- 「デフォルトで queue モードを始めないこと」のような注意書き
-
-これらは OSpec CLI とインストール済み skill の既定ルールとして処理されるべきです。

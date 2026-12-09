@@ -392,7 +392,7 @@ async function main() {
 
     assertContains(
       output,
-      'Installed ospec Codex skill: ospec-change',
+      'Installed ospec Codex skill: ospec-workbench',
       'skill install output',
     );
 
@@ -400,7 +400,7 @@ async function main() {
 
     assertContains(output, 'Codex Skill Status', 'skill status output');
 
-    assertContains(output, 'Skill: ospec-change', 'skill name output');
+    assertContains(output, 'Skill: ospec-workbench', 'skill name output');
 
     assertContains(
       output,
@@ -417,13 +417,13 @@ async function main() {
 
     assertContains(
       installedSkillMd,
-      'name: ospec-change',
+      'name: ospec-workbench',
       'installed SKILL.md',
     );
 
     assertContains(
       installedSkillMd,
-      'Use this skill for small or routine requirements where the classic OSpec 1.0 change flow is enough.',
+      'ospec connect',
       'installed SKILL.md',
     );
 
@@ -461,7 +461,7 @@ async function main() {
 
     assertContains(
       output,
-      'Installed ospec Claude Code skill: ospec-change',
+      'Installed ospec Claude Code skill: ospec-workbench',
       'claude skill install output',
     );
 
@@ -478,7 +478,7 @@ async function main() {
       'claude skill status output',
     );
 
-    assertContains(output, 'Skill: ospec-change', 'claude skill name output');
+    assertContains(output, 'Skill: ospec-workbench', 'claude skill name output');
 
     assertContains(output, 'SKILL.md: present', 'claude skill file output');
 
@@ -492,7 +492,7 @@ async function main() {
 
     assertContains(
       installedClaudeSkillMd,
-      'name: ospec-change',
+      'name: ospec-workbench',
       'installed Claude SKILL.md',
     );
 
@@ -522,11 +522,25 @@ async function main() {
       throw new Error('Claude explicit skill install should include SKILL.md');
     }
 
-    output = run('node', [cliPath, 'init', projectDir]);
+    // 3.0 Lean Init & Workbench CLI Help Smoke
+    const leanProjectDir = path.join(tempDir, 'lean-ospec3-project');
+    output = run('node', [cliPath, 'init', leanProjectDir]);
+    if (!(await fs.pathExists(path.join(leanProjectDir, '.ospec', 'project.json')))) {
+      throw new Error('Expected Ospec 3.0 lean init to create .ospec/project.json');
+    }
+    output = run('node', [cliPath, 'server', '--help']);
+    assertContains(output, 'ospec server', 'server help');
+    output = run('node', [cliPath, 'connect', '--help']);
+    assertContains(output, 'ospec connect', 'connect help');
+    output = run('node', [cliPath, 'bridge', '--help']);
+    assertContains(output, 'ospec bridge', 'bridge help');
+
+    // Classic Protocol Shell Smoke (--legacy)
+    output = run('node', [cliPath, 'init', projectDir, '--legacy']);
 
     assertContains(
       output,
-      'Project initialized to change-ready state',
+      'initialized to change-ready state',
       'init output',
     );
     assertContains(

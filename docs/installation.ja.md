@@ -1,28 +1,24 @@
-# インストール
+# インストールガイド
 
-OSpec を主に AI / `/ospec` で使う場合は、まず短い `/ospec` プロンプトを優先してください。このページの CLI 手順は、明示的なローカルセットアップやトラブルシュート用です。
+[English](installation.md) | [中文](installation.zh-CN.md) | **日本語** | [العربية](installation.ar.md)
 
-OSpec は公式 CLI パッケージ `@clawplays/ospec-cli` をインストールし、`ospec` コマンドで使います。
+## 動作要件
 
-## 必要条件
+- **CLI コア**: Node.js `>= 18.0.0`
+- **Ospec 3.0 Web ワークベンチ (`ospec server`)**: Node.js `>= 22.5.0`（組み込み `node:sqlite` を使用するためネイティブコンパイル不要）
+- 対応 OS: **macOS**（Apple Silicon / Intel）、**Windows**、**Linux**
 
-- Node.js `>= 18`
-- npm `>= 8`
-
-## npm からインストール
-
-```bash
-npm install -g @clawplays/ospec-cli
-```
-
-## 確認
+## グローバルインストール
 
 ```bash
+npm install -g @clawplays/ospec-cli@3.0.0
+ospec skill install --all
 ospec --version
-ospec --help
 ```
 
-## Managed Skills
+ローカル Web ワークベンチを起動する場合：
 
-- `ospec init [path]` と `ospec update [path]` は Codex 向けの `ospec`、`ospec-change`、`ospec-goal` managed skills を同期します
-- `CLAUDE_HOME` または既存の `~/.claude` がある場合は Claude Code にも同期します
+```bash
+ospec server start
+ospec server status
+```
