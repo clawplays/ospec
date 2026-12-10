@@ -192,21 +192,54 @@ class ServerCommand extends BaseCommand {
             fs.mkdirSync(path.dirname(resolvedDbPath), { recursive: true });
             env.WORKBENCH_DB_PATH = resolvedDbPath;
         }
-        let child;
-        if (useBundledMjs) {
-            child = spawn(process.execPath, [serverEntry], {
-                cwd: os.homedir(),
-                env,
-                detached: true,
-                windowsHide: true,
-                stdio: "ignore",
-            });
+        let spawnedPid = null;
+        const canBreakawayWmi = process.platform === "win32" &&
+            !process.env.VITEST &&
+            !process.env.NODE_TEST_CONTEXT &&
+            !String(process.env.CODEX_HOME || "").includes("ospec-release-smoke") &&
+            (useBundledMjs || Boolean(resolveTsxCliPath(workbenchDir)));
+        if (canBreakawayWmi) {
+            try {
+                const sysNode = "C:\\Program Files\\nodejs\\node.exe";
+                const nodeBin = fs.existsSync(sysNode) ? sysNode : process.execPath;
+                const tsxCli = useBundledMjs ? null : resolveTsxCliPath(workbenchDir);
+                const cliForwardArgs = [
+                    ...(tsxCli ? [tsxCli] : []),
+                    serverEntry,
+                    "--host",
+                    host,
+                    "--port",
+                    String(port),
+                    "--log-file",
+                    logFile,
+                    ...(resolvedDbPath ? ["--db", resolvedDbPath] : []),
+                ];
+                const psQuote = (s) => `'${String(s).replace(/'/g, "''")}'`;
+                const cmdQuote = (s) => `"${String(s).replace(/"/g, '\\"')}"`;
+                const fullCmdLine = [nodeBin, ...cliForwardArgs].map(cmdQuote).join(" ");
+                const targetCwd = useBundledMjs ? os.homedir() : workbenchDir;
+                const psScript = [
+                    "$ErrorActionPreference = 'Stop'",
+                    "$si = New-CimInstance -ClientOnly -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 }",
+                    `$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${psQuote(fullCmdLine)}; CurrentDirectory = ${psQuote(targetCwd)}; ProcessStartupInformation = $si }`,
+                    "if ($res.ReturnValue -eq 0 -and $res.ProcessId) { Write-Output $res.ProcessId } else { exit 1 }",
+                ].join("; ");
+                const encoded = Buffer.from(psScript, "utf16le").toString("base64");
+                const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded], { encoding: "utf8", timeout: 8000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).trim();
+                const parsedPid = Number.parseInt(out, 10);
+                if (Number.isInteger(parsedPid) && parsedPid > 0) {
+                    spawnedPid = parsedPid;
+                }
+            }
+            catch {
+                spawnedPid = null;
+            }
         }
-        else {
-            const tsxCli = resolveTsxCliPath(workbenchDir);
-            if (tsxCli) {
-                child = spawn(process.execPath, [tsxCli, serverEntry], {
-                    cwd: workbenchDir,
+        if (!spawnedPid) {
+            let child;
+            if (useBundledMjs) {
+                child = spawn(process.execPath, [serverEntry], {
+                    cwd: os.homedir(),
                     env,
                     detached: true,
                     windowsHide: true,
@@ -214,18 +247,31 @@ class ServerCommand extends BaseCommand {
                 });
             }
             else {
-                const cmd = process.platform === "win32" ? (process.env.ComSpec || "cmd.exe") : "pnpm";
-                const cmdArgs = process.platform === "win32" ? ["/d", "/s", "/c", "pnpm start"] : ["start"];
-                child = spawn(cmd, cmdArgs, {
-                    cwd: workbenchDir,
-                    env,
-                    detached: true,
-                    windowsHide: true,
-                    stdio: "ignore",
-                });
+                const tsxCli = resolveTsxCliPath(workbenchDir);
+                if (tsxCli) {
+                    child = spawn(process.execPath, [tsxCli, serverEntry], {
+                        cwd: workbenchDir,
+                        env,
+                        detached: true,
+                        windowsHide: true,
+                        stdio: "ignore",
+                    });
+                }
+                else {
+                    const cmd = process.platform === "win32" ? (process.env.ComSpec || "cmd.exe") : "pnpm";
+                    const cmdArgs = process.platform === "win32" ? ["/d", "/s", "/c", "pnpm start"] : ["start"];
+                    child = spawn(cmd, cmdArgs, {
+                        cwd: workbenchDir,
+                        env,
+                        detached: true,
+                        windowsHide: true,
+                        stdio: "ignore",
+                    });
+                }
             }
+            child.unref();
+            spawnedPid = child.pid || null;
         }
-        child.unref();
         // Wait up to 12s for /api/health to respond
         let healthy = false;
         for (let attempt = 0; attempt < 24; attempt += 1) {
@@ -239,7 +285,7 @@ class ServerCommand extends BaseCommand {
             workbenchDir,
             dbPath: resolvedDbPath || null,
             port,
-            pid: child.pid || null,
+            pid: spawnedPid,
             url: `http://localhost:${port}`,
             logFile,
             startedAt: new Date().toISOString(),
@@ -258,7 +304,7 @@ class ServerCommand extends BaseCommand {
         if (resolvedDbPath) {
             this.info(`  数据文件: ${resolvedDbPath}`);
         }
-        this.info(`  进程 PID: ${child.pid}`);
+        this.info(`  进程 PID: ${spawnedPid}`);
         this.info(`  日志文件: ${logFile}`);
     }
     async stop(args) {

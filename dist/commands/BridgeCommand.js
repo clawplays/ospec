@@ -259,6 +259,7 @@ function getEnrichedPath() {
     const nodeDir = path.dirname(process.execPath);
     const extraDirs = [nodeDir];
     if (process.platform === "win32") {
+        extraDirs.push(path.join(home, "AppData", "Roaming", "npm"), path.join(home, "AppData", "Local", "pnpm"), path.join(home, "AppData", "Local", "Microsoft", "WinGet", "Links"));
         if (process.env.APPDATA)
             extraDirs.push(path.join(process.env.APPDATA, "npm"));
         if (process.env.PNPM_HOME)
@@ -1790,8 +1791,9 @@ function getPersonalBridgeStatus() {
         logFile: getBridgeLogPath(),
     };
 }
-function setupBridgeDaemonLogRedirect() {
-    const logFile = process.env.OSPEC_DAEMON_LOG_FILE && process.env.OSPEC_DAEMON_LOG_FILE.trim();
+function setupBridgeDaemonLogRedirect(explicitLogFile) {
+    const logFile = (explicitLogFile && explicitLogFile.trim()) ||
+        (process.env.OSPEC_DAEMON_LOG_FILE && process.env.OSPEC_DAEMON_LOG_FILE.trim());
     if (!logFile)
         return;
     try {
@@ -1835,7 +1837,253 @@ function setupBridgeDaemonLogRedirect() {
         writeLog(`[${new Date().toISOString()}] [bridge:unhandledRejection] ${String(reason)}\n`);
     });
 }
-function stopPersonalBridgeDaemon() {
+function isAutomatedTestEnv() {
+    return Boolean(process.env.VITEST ||
+        process.env.NODE_TEST_CONTEXT ||
+        String(process.env.CODEX_HOME || "").includes("ospec-release-smoke"));
+}
+function resolveStableNodeBinary() {
+    if (process.platform === "win32") {
+        const candidates = [
+            process.env.ProgramFiles ? path.join(process.env.ProgramFiles, "nodejs", "node.exe") : "",
+            "C:\\Program Files\\nodejs\\node.exe",
+        ].filter(Boolean);
+        for (const c of candidates) {
+            try {
+                if (fs.existsSync(c) && fs.statSync(c).isFile())
+                    return c;
+            }
+            catch {
+                // ignore
+            }
+        }
+    }
+    return process.execPath;
+}
+function getWinAutostartVbsPath() {
+    return path.join(path.dirname(getCredentialsPath()), "autostart-bridge.vbs");
+}
+function getMacLaunchAgentPlistPath() {
+    return path.join(os.homedir(), "Library", "LaunchAgents", "com.ospec.bridge.plist");
+}
+function getLinuxSystemdUserUnitPath() {
+    return path.join(os.homedir(), ".config", "systemd", "user", "ospec-bridge.service");
+}
+function installBridgeOsAutostart(nodeBin, workerArgs, logPath) {
+    if (isAutomatedTestEnv())
+        return null;
+    try {
+        if (process.platform === "win32") {
+            const vbsPath = getWinAutostartVbsPath();
+            fs.mkdirSync(path.dirname(vbsPath), { recursive: true });
+            const vbsEscape = (s) => `""${String(s).replace(/"/g, '""')}""`;
+            const innerCmd = [nodeBin, ...workerArgs].map(vbsEscape).join(" ");
+            const vbsContent = [
+                "On Error Resume Next",
+                'Set WshShell = CreateObject("WScript.Shell")',
+                `WshShell.CurrentDirectory = "${os.homedir().replace(/"/g, '""')}"`,
+                `WshShell.Run "${innerCmd}", 0, False`,
+                "",
+            ].join("\r\n");
+            fs.writeFileSync(vbsPath, vbsContent, "utf8");
+            execFileSync("reg", [
+                "add",
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                "/v",
+                "OspecPersonalBridge",
+                "/t",
+                "REG_SZ",
+                "/d",
+                `wscript.exe //B //Nologo "${vbsPath}"`,
+                "/f",
+            ], { stdio: "ignore", timeout: 4000, windowsHide: true });
+            return "windows-hkcu-run";
+        }
+        if (process.platform === "darwin") {
+            const plistPath = getMacLaunchAgentPlistPath();
+            fs.mkdirSync(path.dirname(plistPath), { recursive: true });
+            const xmlEsc = (s) => String(s)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+            const argsXml = [nodeBin, ...workerArgs]
+                .map((a) => `      <string>${xmlEsc(a)}</string>`)
+                .join("\n");
+            const plist = [
+                '<?xml version="1.0" encoding="UTF-8"?>',
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+                '<plist version="1.0">',
+                "<dict>",
+                "  <key>Label</key>",
+                "  <string>com.ospec.bridge</string>",
+                "  <key>ProgramArguments</key>",
+                "  <array>",
+                argsXml,
+                "  </array>",
+                "  <key>WorkingDirectory</key>",
+                `  <string>${xmlEsc(os.homedir())}</string>`,
+                "  <key>RunAtLoad</key>",
+                "  <true/>",
+                "  <key>KeepAlive</key>",
+                "  <true/>",
+                "  <key>StandardOutPath</key>",
+                `  <string>${xmlEsc(logPath)}</string>`,
+                "  <key>StandardErrorPath</key>",
+                `  <string>${xmlEsc(logPath)}</string>`,
+                "</dict>",
+                "</plist>",
+                "",
+            ].join("\n");
+            fs.writeFileSync(plistPath, plist, "utf8");
+            try {
+                execFileSync("launchctl", ["unload", plistPath], { stdio: "ignore", timeout: 3000 });
+            }
+            catch { /* ignore */ }
+            try {
+                execFileSync("launchctl", ["load", "-w", plistPath], { stdio: "ignore", timeout: 4000 });
+                return "macos-launchagent-active";
+            }
+            catch {
+                return "macos-launchagent-file";
+            }
+        }
+        if (process.platform === "linux") {
+            const unitPath = getLinuxSystemdUserUnitPath();
+            fs.mkdirSync(path.dirname(unitPath), { recursive: true });
+            const systemdQuote = (s) => `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+            const execStart = [nodeBin, ...workerArgs].map(systemdQuote).join(" ");
+            const unit = [
+                "[Unit]",
+                "Description=Ospec Personal Workstation Bridge Daemon",
+                "After=network-online.target",
+                "",
+                "[Service]",
+                "Type=simple",
+                `WorkingDirectory=${os.homedir()}`,
+                `Environment="OSPEC_DAEMON_LOG_FILE=${logPath}"`,
+                `ExecStart=${execStart}`,
+                "Restart=always",
+                "RestartSec=5",
+                "",
+                "[Install]",
+                "WantedBy=default.target",
+                "",
+            ].join("\n");
+            fs.writeFileSync(unitPath, unit, "utf8");
+            try {
+                execFileSync("systemctl", ["--user", "daemon-reload"], { stdio: "ignore", timeout: 4000 });
+                execFileSync("systemctl", ["--user", "enable", "--now", "ospec-bridge.service"], {
+                    stdio: "ignore",
+                    timeout: 5000,
+                });
+                return "linux-systemd-user-active";
+            }
+            catch {
+                return "linux-systemd-user-file";
+            }
+        }
+    }
+    catch {
+        // best-effort autostart registration
+    }
+    return null;
+}
+function removeBridgeOsAutostart() {
+    if (isAutomatedTestEnv())
+        return;
+    try {
+        if (process.platform === "win32") {
+            try {
+                execFileSync("reg", ["delete", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "OspecPersonalBridge", "/f"], { stdio: "ignore", timeout: 4000, windowsHide: true });
+            }
+            catch { /* ignore if not present */ }
+            const vbsPath = getWinAutostartVbsPath();
+            if (fs.existsSync(vbsPath)) {
+                try {
+                    fs.unlinkSync(vbsPath);
+                }
+                catch { /* ignore */ }
+            }
+            return;
+        }
+        if (process.platform === "darwin") {
+            const plistPath = getMacLaunchAgentPlistPath();
+            if (fs.existsSync(plistPath)) {
+                try {
+                    execFileSync("launchctl", ["unload", "-w", plistPath], { stdio: "ignore", timeout: 4000 });
+                }
+                catch { /* ignore */ }
+                try {
+                    fs.unlinkSync(plistPath);
+                }
+                catch { /* ignore */ }
+            }
+            return;
+        }
+        if (process.platform === "linux") {
+            const unitPath = getLinuxSystemdUserUnitPath();
+            try {
+                execFileSync("systemctl", ["--user", "disable", "--now", "ospec-bridge.service"], {
+                    stdio: "ignore",
+                    timeout: 4000,
+                });
+            }
+            catch { /* ignore */ }
+            if (fs.existsSync(unitPath)) {
+                try {
+                    fs.unlinkSync(unitPath);
+                }
+                catch { /* ignore */ }
+            }
+        }
+    }
+    catch {
+        // best-effort cleanup
+    }
+}
+/**
+ * Spawns the background bridge worker completely outside any parent AI client's Windows Job Object
+ * (`KILL_ON_JOB_CLOSE` in T3 Code / Claude Code / Codex / Cursor) via WMI `Win32_Process.Create`
+ * (`ShowWindow = 0` invisible), falling back cleanly to detached `spawn`.
+ */
+function spawnDetachedBreakawayBridgeWorker(nodeBin, workerArgs, logPath) {
+    if (process.platform === "win32" && !isAutomatedTestEnv()) {
+        try {
+            const psQuote = (s) => `'${String(s).replace(/'/g, "''")}'`;
+            const cmdQuote = (s) => `"${String(s).replace(/"/g, '\\"')}"`;
+            const fullCmdLine = [nodeBin, ...workerArgs].map(cmdQuote).join(" ");
+            const psScript = [
+                "$ErrorActionPreference = 'Stop'",
+                "$si = New-CimInstance -ClientOnly -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 }",
+                `$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${psQuote(fullCmdLine)}; CurrentDirectory = ${psQuote(os.homedir())}; ProcessStartupInformation = $si }`,
+                "if ($res.ReturnValue -eq 0 -and $res.ProcessId) { Write-Output $res.ProcessId } else { exit 1 }",
+            ].join("; ");
+            const encoded = Buffer.from(psScript, "utf16le").toString("base64");
+            const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded], { encoding: "utf8", timeout: 8000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).trim();
+            const wmiPid = Number.parseInt(out, 10);
+            if (Number.isInteger(wmiPid) && wmiPid > 0) {
+                return wmiPid;
+            }
+        }
+        catch {
+            // fall back to standard detached spawn below
+        }
+    }
+    const child = spawn(nodeBin, workerArgs, {
+        cwd: os.homedir(),
+        detached: true,
+        windowsHide: true,
+        stdio: "ignore",
+        env: { ...process.env, OSPEC_DAEMON_LOG_FILE: logPath },
+    });
+    child.unref();
+    return child.pid || null;
+}
+function stopPersonalBridgeDaemon(options) {
+    if (!options?.keepAutostart) {
+        removeBridgeOsAutostart();
+    }
     const state = readBridgeState();
     if (state.pid && isPidAlive(state.pid)) {
         try {
@@ -1858,49 +2106,66 @@ function stopPersonalBridgeDaemon() {
             catch { /* ignore */ }
         }
     }
-    writeBridgeState({ ...state, running: false, pid: null, stoppedAt: new Date().toISOString() });
+    writeBridgeState({ ...state, running: false, pid: null, autostart: options?.keepAutostart ? state.autostart : null, stoppedAt: new Date().toISOString() });
     return { stopped: true, previousPid: state.pid || null };
 }
 function ensurePersonalBridgeDaemon({ workbenchUrl, allowRunner = true }) {
     const current = readBridgeState();
     const normalizedUrl = String(workbenchUrl || "").replace(/\/+$/, "");
+    const cliEntry = path.resolve(__dirname, "..", "cli.js");
+    const logPath = getBridgeLogPath();
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    const nodeBin = resolveStableNodeBinary();
+    const workerArgs = [cliEntry, "bridge", "--daemon-worker", "--url", normalizedUrl, "--log-file", logPath];
+    if (allowRunner) {
+        workerArgs.push("--allow-runner");
+    }
     if (current.pid &&
         isPidAlive(current.pid) &&
         current.workbenchUrl === normalizedUrl &&
         Boolean(current.allowRunner) === Boolean(allowRunner)) {
+        if (!current.autostart) {
+            const autostart = installBridgeOsAutostart(nodeBin, workerArgs, logPath);
+            if (autostart) {
+                writeBridgeState({ ...current, autostart });
+            }
+        }
         return {
             running: true,
             reused: true,
             pid: current.pid,
             workbenchUrl: normalizedUrl,
-            logFile: getBridgeLogPath(),
+            autostart: current.autostart || null,
+            logFile: logPath,
         };
     }
     if (current.pid && isPidAlive(current.pid)) {
-        stopPersonalBridgeDaemon();
+        stopPersonalBridgeDaemon({ keepAutostart: true });
     }
-    const cliEntry = path.resolve(__dirname, "..", "cli.js");
-    const logPath = getBridgeLogPath();
-    fs.mkdirSync(path.dirname(logPath), { recursive: true });
-    const workerArgs = [cliEntry, "bridge", "--daemon-worker", "--url", normalizedUrl];
-    if (allowRunner) {
-        workerArgs.push("--allow-runner");
+    const autostartMode = installBridgeOsAutostart(nodeBin, workerArgs, logPath);
+    // If macOS launchctl or Linux systemd --user already launched the worker directly, wait briefly for it to write its PID
+    let workerPid = null;
+    if (autostartMode === "macos-launchagent-active" || autostartMode === "linux-systemd-user-active") {
+        for (let i = 0; i < 12; i += 1) {
+            const refreshed = readBridgeState();
+            if (refreshed.pid && isPidAlive(refreshed.pid) && refreshed.workbenchUrl === normalizedUrl) {
+                workerPid = refreshed.pid;
+                break;
+            }
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 80);
+        }
     }
-    const child = spawn(process.execPath, workerArgs, {
-        cwd: os.homedir(),
-        detached: true,
-        windowsHide: true,
-        stdio: "ignore",
-        env: { ...process.env, OSPEC_DAEMON_LOG_FILE: logPath },
-    });
-    child.unref();
+    if (!workerPid) {
+        workerPid = spawnDetachedBreakawayBridgeWorker(nodeBin, workerArgs, logPath);
+    }
     const nextState = {
         running: true,
-        pid: child.pid,
+        pid: workerPid,
         workbenchUrl: normalizedUrl,
         machineName: os.hostname(),
         platform: getPlatformDisplayName(),
         allowRunner: Boolean(allowRunner),
+        autostart: autostartMode,
         startedAt: new Date().toISOString(),
         logFile: logPath,
     };
@@ -1973,6 +2238,7 @@ class BridgeCommand extends BaseCommand {
         let explicitPath = false;
         let allowRunner = !args.includes("--read-only") && (args.includes("--allow-runner") || sub === "start" || sub === "up" || args.includes("--daemon") || args.includes("--daemon-worker"));
         let explicitUrl;
+        let explicitLogFile;
         for (let i = 0; i < args.length; i += 1) {
             if (args[i] === "--path" && args[i + 1]) {
                 projectDir = path.resolve(expandTildePath(args[i + 1]));
@@ -1981,6 +2247,10 @@ class BridgeCommand extends BaseCommand {
             }
             else if (args[i] === "--url" && args[i + 1]) {
                 explicitUrl = args[i + 1];
+                i += 1;
+            }
+            else if (args[i] === "--log-file" && args[i + 1]) {
+                explicitLogFile = path.resolve(expandTildePath(args[i + 1]));
                 i += 1;
             }
             else if (args[i] === "--allow-runner") {
@@ -2013,8 +2283,20 @@ class BridgeCommand extends BaseCommand {
         const effectiveProjectId = explicitPath && auth.projectId ? auth.projectId : (args.includes("--daemon-worker") ? "*" : (auth.projectId || "*"));
         const effectiveDir = effectiveProjectId === "*" ? os.homedir() : projectDir;
         if (args.includes("--daemon-worker")) {
-            setupBridgeDaemonLogRedirect();
-            console.log(`[${new Date().toISOString()}] [bridge] Personal workstation daemon online (PID ${process.pid} · ${os.hostname()} · ${getPlatformDisplayName()}) -> ${auth.workbenchUrl}`);
+            setupBridgeDaemonLogRedirect(explicitLogFile || getBridgeLogPath());
+            const prev = readBridgeState();
+            writeBridgeState({
+                ...prev,
+                running: true,
+                pid: process.pid,
+                workbenchUrl: auth.workbenchUrl.replace(/\/+$/, ""),
+                machineName: os.hostname(),
+                platform: getPlatformDisplayName(),
+                allowRunner: Boolean(allowRunner),
+                startedAt: new Date().toISOString(),
+                logFile: explicitLogFile || getBridgeLogPath(),
+            });
+            console.log(`\n[${new Date().toISOString()}] [bridge] Personal workstation daemon online (PID ${process.pid} · ${os.hostname()} · ${getPlatformDisplayName()}) -> ${auth.workbenchUrl}`);
         }
         else {
             this.info(`正在将你的开发机 (${os.hostname()} · ${getPlatformDisplayName()}) 桥接到工作台 ${auth.workbenchUrl} (${allowRunner ? "已授权调用本机 AI CLI" : "只读安全模式"}) ...`);
