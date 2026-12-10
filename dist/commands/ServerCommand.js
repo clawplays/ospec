@@ -7,7 +7,7 @@ const os = require("os");
 const path = require("path");
 const { spawn, execFileSync } = require("child_process");
 const { BaseCommand } = require("./BaseCommand");
-const { getServerStatePath } = require("../workbench/config");
+const { assertNodeSqliteSupported, getServerStatePath } = require("../workbench/config");
 const { getServerHelpText } = require("../utils/subcommandHelp");
 const DEFAULT_PORT = 3456;
 function expandTildePath(inputPath) {
@@ -147,6 +147,9 @@ class ServerCommand extends BaseCommand {
         const serverEntry = useBundledMjs
             ? path.join(workbenchDir, "server.mjs")
             : path.join(workbenchDir, "server", "index.ts");
+        if (useBundledMjs) {
+            assertNodeSqliteSupported("Ospec Web 工作台 (ospec server start)");
+        }
         if (!fs.existsSync(serverEntry)) {
             throw new Error(`未找到 Ospec 工作台运行入口：${serverEntry}\n请确认已安装完整 @clawplays/ospec-cli 或使用 --dir 指定目录。`);
         }

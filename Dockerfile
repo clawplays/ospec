@@ -1,4 +1,4 @@
-# Ospec 协同工作台免编译生产容器（直接运行预打包产物 dist/workbench/server.mjs）
+# Ospec 协同工作台免编译生产容器（直接运行预打包产物 dist/workbench-app/server.mjs）
 FROM node:22-slim
 
 WORKDIR /app

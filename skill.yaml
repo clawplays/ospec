@@ -1,18 +1,17 @@
 name: ospec
-title: Ospec
+title: Ospec 3.0
 version: "3.0.0"
 description: Spec-driven Ospec 3.0 AI collaboration framework & local-first Web Workbench router for T3 Code, Claude Code, Codex, Gemini CLI, Antigravity, and Cursor.
 author: Ospec Team
 license: MIT
 
-# Single source of truth for the root Ospec skill interface.
 interface:
   display_name: "Ospec 3.0"
-  short_description: "Ospec 3.0 Web Workbench, L1-L3 DAG wave planning, personal workstation bridge & spec workflows"
-  default_prompt: "Use $ospec-workbench (or $ospec) to inspect Ospec Workbench connectivity (`ospec server status`, `ospec workbench status`), connect or pair the current repository (`ospec connect`), decompose requirements into stages and L1->L2->L3 DAG task waves (`ospec plan spec`, `ospec plan waves`), maintain lean `.ospec/*.md` living knowledge (`ospec kb`), or claim and verify atomic tasks (`ospec work next`, `ospec work submit`). For standalone repo-native changes without the Web Workbench, route to `ospec change` or `ospec goal`."
+  short_description: "Ospec 3.0 Web Workbench, L1-L3 DAG wave planning, 4-layer living KB & personal workstation bridge"
+  default_prompt: "Use $ospec-workbench (or $ospec) to inspect Ospec status (`ospec status`, `ospec server status`), initialize or migrate the 4-layer living knowledge base (`ospec init`, `ospec kb init`, `ospec kb migrate`), connect or pair with Ospec Workbench (`ospec connect`), plan Quick Changes or L1->L2->L3 DAG task waves (`ospec plan change`, `ospec plan spec`, `ospec plan waves`), or claim, verify, evaluate, and archive tasks (`ospec work next`, `ospec work done`, `ospec work evaluate`, `ospec plan archive`)."
 
 requires_local:
-  node: ">=18.0.0 (>=22.5.0 for Web Workbench)"
+  node: ">=18.0.0 (>=22.5.0 for local Web Workbench daemon)"
   npm: ">=8.0.0"
 
 protocol:
@@ -20,19 +19,13 @@ protocol:
     - ".ospec/project.json"
     - ".ospec/rules.md"
     - ".ospec/architecture.md"
-    - ".ospec/api.md"
-    - ".ospec/decisions.md"
-  classic_feature_files:
-    - "changes/active/<feature>/proposal.md"
-    - "changes/active/<feature>/tasks.md"
-    - "changes/active/<feature>/state.json"
-    - "changes/active/<feature>/verification.md"
-    - "changes/active/<feature>/review.md"
-  feature_name_format: "kebab-case"
+    - ".ospec/for-ai/routing.md"
+    - ".ospec/index.json"
+    - "docs/project/feature-catalog.md"
 
 guardrails:
   - "Never store or request LLM API keys in Ospec Workbench; reuse local authenticated AI CLIs on each member's personal workstation."
   - "On remote cloud deployments, pair each member's computer via `ospec connect <url> --member <username>` so operations route strictly to the logged-in member's own workstation bridge."
   - "Decompose complex work into 2-5 stages and L1 -> L2 -> L3 atomic tasks with explicit fileRefs, real DAG dependencies, and manual gates only on high-risk milestones."
-  - "For existing brownfield or legacy OSpec 2.x repositories, preserve existing source layout, historical [x] items, and verification evidence untouched; extract living architecture/rules baselines first and migrate only unchecked [ ] gaps."
-  - "Enforce repository hygiene: retain Playwright traces/videos on failure only, compress screenshots to webp, forbid test-results/coverage/tmp artifacts and binaries > 500KB, and prune temporary Git worktrees after merge."
+  - "For existing brownfield or legacy workflow repositories, preserve existing source layout and historical docs non-destructively via `ospec kb init` or `ospec kb migrate --apply`."
+  - "Enforce repository hygiene: forbid test-results/coverage/tmp artifacts and binaries > 500KB, and prune temporary Git worktrees after merge."

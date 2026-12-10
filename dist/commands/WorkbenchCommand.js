@@ -10,7 +10,6 @@ const path = require("path");
 const readline = require("readline");
 const { execFileSync } = require("child_process");
 const { BaseCommand } = require("./BaseCommand");
-const { FeatureLocator } = require("../services/FeatureLocator");
 const { detectGitBranch, detectGitRemoteUrl, expandTildePath, normalizeWorkbenchUrl, resolveWorkbenchAuth, saveWorkbenchCredential, writeProjectWorkbenchConfig, } = require("../workbench/config");
 const { WorkbenchClient } = require("../workbench/client");
 const { ensurePersonalBridgeDaemon } = require("./BridgeCommand");
@@ -383,17 +382,38 @@ class WorkbenchCommand extends BaseCommand {
         const targetDir = path.resolve(typeof flags.path === "string" ? expandTildePath(flags.path) : process.cwd());
         const auth = resolveWorkbenchAuth(targetDir);
         if (!auth.workbenchUrl || !auth.projectId) {
+            let localKb = null;
+            let localCoverage = null;
+            try {
+                if (fs.existsSync(path.join(targetDir, ".ospec"))) {
+                    const { auditLocalKbCoverage, scanLocalFourLayerKb } = require("../workbench/kb-engine");
+                    localKb = scanLocalFourLayerKb("local", targetDir);
+                    localCoverage = auditLocalKbCoverage("local", targetDir);
+                }
+            }
+            catch { /* ignore */ }
             const res = {
                 bound: false,
                 workbenchUrl: auth.workbenchUrl || null,
                 projectId: null,
+                projectConfig: auth.projectConfig || null,
+                localPath: targetDir,
+                kbSummary: localKb ? localKb.summary : null,
+                kbCoveragePercent: localCoverage ? localCoverage.coveragePercent : null,
             };
             if (asJson) {
                 console.log(JSON.stringify(res, null, 2));
                 return;
             }
-            this.info("Ospec: 未绑定当前项目目录");
-            this.info('运行 "ospec connect http://localhost:3456" 即可关联或自动建项。');
+            this.info("\nOspec Project Status");
+            this.info("====================");
+            this.info(`Project:   ${auth.projectConfig?.projectName || path.basename(targetDir)} (local / unbound)`);
+            this.info(`LocalPath: ${targetDir}`);
+            if (localKb && localCoverage) {
+                const s = localKb.summary;
+                this.info(`4-Layer KB: ${s.totalDocs} docs (L0:${s.l0AlwaysCount} L1:${s.l1IndexCount} L2:${s.l2DomainCount} L3:${s.l3ArchiveCount}) · Coverage ${localCoverage.coveragePercent}%`);
+            }
+            this.info('Workbench: 未绑定（运行 "ospec connect http://localhost:3456" 即可关联或自动建项）');
             return;
         }
         const client = new WorkbenchClient(auth.workbenchUrl, auth.token);
@@ -969,10 +989,10 @@ class WorkbenchCommand extends BaseCommand {
             // 1. Local .ospec feature index (zero-latency)
             const localHits = [];
             try {
-                if (feature || file) {
-                    const locator = new FeatureLocator();
-                    const located = await locator.locate(targetDir, { feature, affects: file, limit: 10 });
-                    for (const hit of located.hits || []) {
+                if (q || feature || file) {
+                    const { locateLocalKbSlices } = require("../workbench/kb-engine");
+                    const located = locateLocalKbSlices("local", targetDir, { q, feature, file, limit: 10 });
+                    for (const hit of located.matchedSlices || []) {
                         localHits.push({
                             source: "local",
                             path: hit.path,

@@ -18,6 +18,8 @@ exports.getProjectPathsRegistryPath = getProjectPathsRegistryPath;
 exports.readLocalProjectPathsRegistry = readLocalProjectPathsRegistry;
 exports.registerLocalProjectPath = registerLocalProjectPath;
 exports.lookupLocalProjectPath = lookupLocalProjectPath;
+exports.checkNodeSqliteSupport = checkNodeSqliteSupport;
+exports.assertNodeSqliteSupported = assertNodeSqliteSupported;
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -245,5 +247,30 @@ function detectGitBranch(projectDir) {
     }
     catch {
         return "main";
+    }
+}
+function checkNodeSqliteSupport() {
+    const raw = String(process.versions && process.versions.node ? process.versions.node : "0.0.0");
+    const [majStr, minStr] = raw.split(".");
+    const major = Number(majStr || 0);
+    const minor = Number(minStr || 0);
+    const versionOk = major > 22 || (major === 22 && minor >= 5);
+    if (!versionOk) {
+        return { supported: false, nodeVersion: process.version, reason: "requires Node.js >= 22.5.0 for built-in node:sqlite" };
+    }
+    const nodeModule = require("module");
+    const hasBuiltin = typeof nodeModule.isBuiltin === "function"
+        ? nodeModule.isBuiltin("node:sqlite")
+        : Array.isArray(nodeModule.builtinModules) &&
+            (nodeModule.builtinModules.includes("node:sqlite") || nodeModule.builtinModules.includes("sqlite"));
+    if (!hasBuiltin) {
+        return { supported: false, nodeVersion: process.version, reason: "built-in node:sqlite module is unavailable in this Node.js build" };
+    }
+    return { supported: true, nodeVersion: process.version, reason: null };
+}
+function assertNodeSqliteSupported(featureLabel = "Ospec Workbench Server") {
+    const check = checkNodeSqliteSupport();
+    if (!check.supported) {
+        throw new Error(`${featureLabel} 需要 Node.js >= 22.5.0（依赖内置 node:sqlite），当前运行版本为 ${check.nodeVersion}。\n请升级本机 Node.js 至 v22.5+ / v24+，或连接已部署的团队工作台服务器（ospec connect <url>）。`);
     }
 }

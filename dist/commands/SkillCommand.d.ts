@@ -1,34 +1,28 @@
 import { BaseCommand } from './BaseCommand';
+export type SkillProvider = 'codex' | 'claude' | 'agy' | 'cursor';
+export declare const MANAGED_SKILLS: readonly string[];
+export declare const MANAGED_PROVIDERS: readonly SkillProvider[];
+export interface InstalledSkillStatus {
+    provider: SkillProvider;
+    providerLabel: string;
+    skillName: string;
+    targetDir: string;
+    assets: Array<{
+        relativePath: string;
+        absolutePath: string;
+        exists: boolean;
+        inSync: boolean;
+    }>;
+    inSync: boolean;
+    missingFiles: string[];
+    driftedFiles: string[];
+}
 export declare class SkillCommand extends BaseCommand {
     execute(action?: string, skillNameOrTargetDir?: string, targetDir?: string): Promise<void>;
-    private resolveAction;
-    private getInstallAction;
-    private printAuthoringGuide;
-    private checkAuthoredSkill;
-    private printSkillCheck;
-    private resolveSkillSelection;
-    private isKnownSkillName;
-    private getAvailableSkillNames;
-    private installSkill;
-    private getInstalledSkillStatus;
-    private buildSkillPackage;
-    private getSkillDefinition;
-    private buildPackagedGlobalSkillDefinition;
-    private readSkillMarkdownMetadata;
-    private buildPrimarySkillDefinition;
-    private buildPackageAssets;
-    private buildLegacyAliasPackage;
-    private syncSkillFiles;
-    private buildCodexSkillYaml;
-    private buildOpenAiYaml;
-    private resolvePackageRoot;
-    private resolvePrimarySourceFiles;
-    private withClaudeFrontmatter;
-    private stripFrontmatter;
-    private buildSkillMarkdown;
-    private escapeYaml;
-    private extractInterfaceDefaultPrompt;
-    private buildCodexLegacyAliasFiles;
-    private resolveTargetDir;
-    private resolveProviderHome;
+    installSkill(provider: SkillProvider, skillName: string, targetDir?: string): Promise<InstalledSkillStatus>;
+    getInstalledSkillStatus(provider: SkillProvider, skillName: string, targetDir?: string): Promise<InstalledSkillStatus>;
+    cleanupLegacyPluginSkills(): Promise<{
+        removedPaths: string[];
+    }>;
+    resolveProviderHome(provider: SkillProvider): string;
 }

@@ -1,17 +1,19 @@
 {
   "name": "@clawplays/ospec-cli",
   "version": "3.0.0",
-  "description": "Ospec CLI & Local-First AI Collaboration Workbench: Spec-to-DAG wave orchestration, zero-API-key local CLI runner, multi-developer RBAC, and living project knowledge.",
+  "description": "Ospec CLI & Local-First AI Collaboration Workbench: Spec-to-DAG wave orchestration, zero-API-key local CLI runner, multi-developer RBAC, and 4-layer living project knowledge.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
     "ospec": "dist/cli.js"
   },
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "index:rebuild": "node dist/tools/build-index.js",
     "postinstall": "node scripts/postinstall.js",
     "prepack": "node scripts/strip-sourcemap-refs.js",
     "release:check": "npm pack --dry-run",
@@ -26,9 +28,10 @@
     "ospec-cli",
     "spec-driven development",
     "sdd",
-    "document-driven development",
+    "ai workbench",
     "ai coding agents",
-    "cli workflows"
+    "dag orchestration",
+    "mcp"
   ],
   "author": "clawplays <ai@clawplays.com>",
   "repository": {
@@ -44,20 +47,14 @@
     "assets/**",
     "agents/openai.yaml",
     "scripts/postinstall.js",
-    ".ospec/templates/hooks/**",
     "SKILL.md",
     "skill.yaml",
     "README.md",
     "LICENSE"
   ],
   "license": "MIT",
-  "dependencies": {
-    "js-yaml": "^4.3.1",
-    "semver": "^7.7.4"
-  },
   "devDependencies": {
     "@biomejs/biome": "^2.4.10",
-    "@types/js-yaml": "^4.0.9",
     "@types/node": "^20.19.37",
     "typescript": "5.9.3",
     "vitest": "^4.1.10"
