@@ -115,6 +115,26 @@ ospec.your-company.com {
 }
 ```
 
+### Option D: Deploy on Floo (Managed Hosting, No VM to Operate)
+
+[Floo](https://getfloo.com) runs web apps in production for agents, with hosting, managed Postgres, sign-in, scheduled jobs, file storage, secrets, and logs managed through its MCP server and API. If you would rather not operate the VM, Docker host, and reverse proxy from Options A-C yourself, deploy the same Workbench server on Floo instead:
+
+1. Connect your agent to the Floo MCP server at `https://api.getfloo.com/mcp` (Streamable HTTP, OAuth or an `Authorization: Bearer` header carrying your Floo API key from the `FLOO_KEY` environment variable). See the [Floo MCP guide](https://getfloo.com/docs/guides/mcp).
+2. Ask the agent to deploy this repository's root `Dockerfile` as a Floo app, with persistent storage mounted at `/data` so the SQLite database survives redeploys, the same role the `ospec_data` volume plays in Option B.
+3. Set the same environment variables as the Docker Compose deployment, storing any tokens as Floo secrets rather than committing them:
+
+   | Variable | Value |
+   |---|---|
+   | `NODE_ENV` | `production` |
+   | `HOST` | `0.0.0.0` |
+   | `PORT` | `3456` |
+   | `WORKBENCH_DB_PATH` | `/data/workbench.db` |
+
+   The optional `WORKBENCH_AUTH_PASSWORD`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, `GITEE_TOKEN`, `GITEA_TOKEN`, and `GIT_WEBHOOK_SECRET` variables from `docker-compose.yml` carry over unchanged.
+4. Deploy, then verify `GET /api/health` on the app's Floo URL returns OK, and that the live stream (`/api/events`) and workstation bridge (`/api/bridge/ws`) connect, before inviting the team.
+
+Floo serves the app over HTTPS, so the Nginx/Caddy reverse proxy in Option C is not needed. Continue with Part 2 below using your Floo app URL in place of `https://ospec.your-company.com`, including in the `ospec connect` pairing commands in Part 3.
+
 ---
 
 ## Part 2: First-Time Server Security & Team RBAC Initialization
